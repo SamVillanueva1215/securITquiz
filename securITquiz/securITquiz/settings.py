@@ -3,12 +3,20 @@ Django settings for securITquiz project.
 """
 
 import os
+import sys
 from pathlib import Path
+from urllib.parse import urlparse
 from django.core.exceptions import ImproperlyConfigured
 import dj_database_url
+from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Load local .env files safely without overriding existing OS/deployment environment variables.
+for _env_file in (BASE_DIR / '.env', BASE_DIR.parent / '.env'):
+    if _env_file.is_file():
+        load_dotenv(dotenv_path=_env_file, override=False)
 
 # Environment detection
 IS_VERCEL = bool(os.environ.get('VERCEL') or os.environ.get('VERCEL_ENV') or os.environ.get('AWS_LAMBDA_FUNCTION_NAME'))
@@ -107,40 +115,112 @@ WSGI_APPLICATION = 'securITquiz.wsgi.application'
 IS_SERVERLESS = bool(IS_VERCEL or not os.access(BASE_DIR, os.W_OK))
 
 # Database configuration
-# In production/Vercel: Neon PostgreSQL is required via DATABASE_URL.
-# In local development: SQLite is used at BASE_DIR / 'db.sqlite3' if DATABASE_URL is unset.
-database_url = os.environ.get('DATABASE_URL', '').strip()
+# - Supports direct Neon connection via DATABASE_URL (preferred for migrations & management commands)
+#   and pooled Neon connection via DATABASE_URL_POOLED (preferred for application runtime).
+# - In production/Vercel: Neon PostgreSQL is required; SQLite fallback is prohibited.
+# - In local development: Uses Neon PostgreSQL if configured, or falls back to SQLite at BASE_DIR / 'db.sqlite3'.
+_DIRECT_DB_COMMANDS = {
+    'migrate', 'makemigrations', 'sqlmigrate', 'showmigrations',
+    'dbshell', 'inspectdb', 'flush', 'loaddata', 'dumpdata',
+    'create_admin', 'create_instructor', 'setup_roles',
+}
+_invoked_subcommand = sys.argv[1] if len(sys.argv) > 1 else ''
+_prefer_direct_connection = (
+    any(os.path.basename(arg).startswith('manage.py') for arg in sys.argv[:1])
+    and _invoked_subcommand in _DIRECT_DB_COMMANDS
+)
 
-if IS_PRODUCTION:
-    if not database_url:
-        raise ImproperlyConfigured(
-            "DATABASE_URL environment variable is missing or empty. "
-            "A valid PostgreSQL connection must be configured in Vercel/production."
-        )
+database_url_direct = os.environ.get('DATABASE_URL', '').strip()
+database_url_pooled = os.environ.get('DATABASE_URL_POOLED', '').strip()
+
+if _prefer_direct_connection and database_url_direct:
+    active_database_url = database_url_direct
+    using_pooled_connection = False
+elif database_url_pooled:
+    active_database_url = database_url_pooled
+    using_pooled_connection = True
+else:
+    active_database_url = database_url_direct
+    using_pooled_connection = False
+
+
+def _parse_and_validate_postgres_url(raw_url, is_pooled=False):
+    """
+    Parses and validates a PostgreSQL connection URL without exposing credentials in error messages.
+    Enforces SSL, sets conn_max_age=0, and enables DISABLE_SERVER_SIDE_CURSORS on pooled endpoints.
+    """
     try:
-        db_config = dj_database_url.parse(database_url, conn_max_age=0, ssl_require=True)
+        parsed = urlparse(raw_url)
+        hostname = (parsed.hostname or '').lower()
     except Exception:
         raise ImproperlyConfigured(
-            "DATABASE_URL is invalid or unparseable. "
+            "Database connection URL is malformed or unparseable. "
             "Please check the PostgreSQL connection configuration."
         ) from None
 
-    if not db_config or db_config.get('ENGINE') != 'django.db.backends.postgresql':
+    try:
+        config = dj_database_url.parse(raw_url, conn_max_age=0, ssl_require=True)
+    except Exception:
         raise ImproperlyConfigured(
-            "DATABASE_URL must configure a PostgreSQL database (django.db.backends.postgresql). "
-            f"Configured engine: {db_config.get('ENGINE') if db_config else 'None'}."
+            "Database connection URL is invalid or unparseable. "
+            "Please check the PostgreSQL connection configuration."
+        ) from None
+
+    if not config or config.get('ENGINE') != 'django.db.backends.postgresql':
+        raise ImproperlyConfigured(
+            "Database URL must configure a PostgreSQL database (django.db.backends.postgresql). "
+            f"Configured engine: {config.get('ENGINE') if config else 'None'}."
+        )
+
+    options = dict(config.get('OPTIONS') or {})
+    options['sslmode'] = 'require'
+    config['OPTIONS'] = options
+    config['CONN_MAX_AGE'] = 0
+
+    if is_pooled or '-pooler.' in hostname:
+        config['DISABLE_SERVER_SIDE_CURSORS'] = True
+
+    return config, hostname
+
+
+if IS_PRODUCTION:
+    if not active_database_url:
+        raise ImproperlyConfigured(
+            "DATABASE_URL (or DATABASE_URL_POOLED) environment variable is missing or empty. "
+            "A valid PostgreSQL connection must be configured in Vercel/production."
+        )
+    db_config, _db_host = _parse_and_validate_postgres_url(
+        active_database_url, is_pooled=using_pooled_connection
+    )
+    neon_branch = os.environ.get('NEON_BRANCH', '').strip().lower()
+    if neon_branch in ('development', 'dev'):
+        raise ImproperlyConfigured(
+            "Production environment must not target the Neon development branch (NEON_BRANCH=development)."
         )
     DATABASES = {
         'default': db_config,
     }
-elif database_url:
-    try:
-        db_config = dj_database_url.parse(database_url, conn_max_age=0, ssl_require=True)
-    except Exception:
-        raise ImproperlyConfigured(
-            "DATABASE_URL is invalid or unparseable. "
-            "Please check the PostgreSQL connection configuration."
-        ) from None
+elif active_database_url:
+    db_config, _db_host = _parse_and_validate_postgres_url(
+        active_database_url, is_pooled=using_pooled_connection
+    )
+    neon_branch = os.environ.get('NEON_BRANCH', '').strip().lower()
+    prod_db_host = os.environ.get('NEON_PRODUCTION_HOST', '').strip().lower()
+    allow_prod_db_in_dev = os.environ.get('ALLOW_PRODUCTION_DB_IN_DEV', '').strip().lower() in ('true', '1')
+    if not allow_prod_db_in_dev:
+        if neon_branch in ('production', 'prod', 'main'):
+            raise ImproperlyConfigured(
+                "Local development is blocked from connecting to the Neon production branch "
+                "(NEON_BRANCH=production). Use the Neon development branch locally."
+            )
+        if prod_db_host and _db_host:
+            prod_host_base = prod_db_host.replace('-pooler.', '.')
+            active_host_base = _db_host.replace('-pooler.', '.')
+            if active_host_base == prod_host_base:
+                raise ImproperlyConfigured(
+                    "Local development is blocked from connecting to the configured NEON_PRODUCTION_HOST. "
+                    "Use the Neon development branch locally."
+                )
     DATABASES = {
         'default': db_config,
     }

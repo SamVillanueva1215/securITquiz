@@ -189,6 +189,10 @@ def ensure_serverless_database():
     if not getattr(settings, 'IS_SERVERLESS', False):
         return
 
+    if getattr(settings, 'IS_PRODUCTION', False):
+        logger.info("Production environment detected; skipping legacy serverless SQLite initialization.")
+        return
+
     default_db = settings.DATABASES.get('default', {})
     if default_db.get('ENGINE') != 'django.db.backends.sqlite3':
         logger.info(
@@ -244,5 +248,7 @@ def ensure_serverless_database():
             connections.close_all()
 
 
-# Initialize database in serverless runtime
-ensure_serverless_database()
+# Do not automatically run migrations or database modifications on WSGI import.
+# Legacy serverless SQLite initialization is strictly opt-in via ENABLE_LEGACY_SQLITE_WSGI_INIT=true.
+if os.environ.get('ENABLE_LEGACY_SQLITE_WSGI_INIT', '').strip().lower() in ('true', '1'):
+    ensure_serverless_database()

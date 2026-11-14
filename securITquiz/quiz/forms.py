@@ -6,7 +6,7 @@ from django.contrib.auth.models import User, Group
 from django.contrib.auth.forms import UserCreationForm, AuthenticationForm
 from django.db import transaction
 
-from .models import StudentProfile, InstructorProfile, Quiz, Question
+from .models import Section, Subject, StudentProfile, InstructorProfile, Quiz, Question
 
 
 class EmailOrUsernameAuthenticationForm(AuthenticationForm):
@@ -203,6 +203,21 @@ def generate_secure_pin(length=6):
 
 
 class QuizForm(forms.ModelForm):
+    subject = forms.ModelChoiceField(
+        queryset=Subject.objects.filter(is_active=True).order_by('code', 'name'),
+        required=False,
+        empty_label="— Unrestricted (All Subjects) —",
+        widget=forms.Select(attrs={
+            'style': 'width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box;'
+        }),
+    )
+    sections = forms.ModelMultipleChoiceField(
+        queryset=Section.objects.filter(is_active=True).order_by('name', 'academic_year'),
+        required=False,
+        widget=forms.CheckboxSelectMultiple(attrs={
+            'style': 'margin-right: 6px;'
+        }),
+    )
     passing_percentage = forms.FloatField(
         required=False,
         initial=50.0,
@@ -220,6 +235,8 @@ class QuizForm(forms.ModelForm):
         fields = [
             'title',
             'description',
+            'subject',
+            'sections',
             'time_limit_minutes',
             'deadline',
             'access_pin',
@@ -261,6 +278,63 @@ class QuizForm(forms.ModelForm):
                 'style': 'margin-right: 8px; transform: scale(1.3);'
             }),
         }
+
+    def __init__(self, *args, instructor=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.instructor = instructor
+        self.instructor_profile = None
+
+        if instructor is not None:
+            if isinstance(instructor, InstructorProfile):
+                self.instructor_profile = instructor
+            else:
+                try:
+                    self.instructor_profile = instructor.instructor_profile
+                except (AttributeError, InstructorProfile.DoesNotExist):
+                    self.instructor_profile = None
+
+            if self.instructor_profile is not None and self.instructor_profile.is_authorized():
+                self.fields['subject'].queryset = Subject.objects.filter(
+                    is_active=True,
+                    instructors=self.instructor_profile,
+                ).order_by('code', 'name')
+            else:
+                self.fields['subject'].queryset = Subject.objects.none()
+        else:
+            self.fields['subject'].queryset = Subject.objects.filter(
+                is_active=True
+            ).order_by('code', 'name')
+
+        self.fields['sections'].queryset = Section.objects.filter(
+            is_active=True
+        ).order_by('name', 'academic_year')
+
+    def clean_subject(self):
+        subject = self.cleaned_data.get('subject')
+        if subject is not None:
+            if not subject.is_active:
+                raise forms.ValidationError("The selected subject is not active.")
+            if self.instructor is not None:
+                if (
+                    self.instructor_profile is None
+                    or not self.instructor_profile.is_authorized()
+                    or not subject.instructors.filter(
+                        pk=self.instructor_profile.pk,
+                        status='APPROVED',
+                    ).exists()
+                ):
+                    raise forms.ValidationError(
+                        "You are not authorized to create or modify quizzes for this subject."
+                    )
+        return subject
+
+    def clean_sections(self):
+        sections = self.cleaned_data.get('sections')
+        if sections:
+            inactive = [sec for sec in sections if not sec.is_active]
+            if inactive:
+                raise forms.ValidationError("One or more selected sections are inactive.")
+        return sections
 
     def clean_access_pin(self):
         access_pin = self.cleaned_data.get('access_pin', '').strip().upper()

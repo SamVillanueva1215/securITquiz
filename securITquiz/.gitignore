@@ -16,3 +16,8 @@ env/
 
 # Database backups
 *.backup*
+
+# Vercel and Environment files
+.vercel
+.vercel/
+.env*

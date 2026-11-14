@@ -46,6 +46,37 @@
                 {% endfor %}
             </div>
 
+            <!-- Subject & Target Sections -->
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 18px;">
+                <div>
+                    <label for="{{ form.subject.id_for_label }}" style="display: block; font-weight: bold; margin-bottom: 6px; color: #003366;">
+                        Assigned Subject
+                    </label>
+                    {{ form.subject }}
+                    <span style="font-size: 11px; color: #666; display: block; margin-top: 4px;">
+                        Leave unrestricted or select one of your assigned subjects.
+                    </span>
+                    {% for error in form.subject.errors %}
+                        <p style="color: red; font-size: 13px; margin: 4px 0 0;">{{ error }}</p>
+                    {% endfor %}
+                </div>
+
+                <div>
+                    <label style="display: block; font-weight: bold; margin-bottom: 6px; color: #003366;">
+                        Target Student Sections (Cohorts)
+                    </label>
+                    <div style="max-height: 120px; overflow-y: auto; border: 1px solid #ccc; border-radius: 4px; padding: 8px 12px; background: #fafbfc;">
+                        {{ form.sections }}
+                    </div>
+                    <span style="font-size: 11px; color: #666; display: block; margin-top: 4px;">
+                        Select one or multiple active sections, or leave unchecked for all sections.
+                    </span>
+                    {% for error in form.sections.errors %}
+                        <p style="color: red; font-size: 13px; margin: 4px 0 0;">{{ error }}</p>
+                    {% endfor %}
+                </div>
+            </div>
+
             <!-- Time Limit & Deadline Grid -->
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 18px;">
                 <div>

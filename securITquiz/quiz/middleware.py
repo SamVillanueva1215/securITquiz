@@ -259,7 +259,7 @@ def _preserve_expired_quiz_draft(request, user):
                 return None
 
             quiz = attempt.quiz
-            if not quiz.is_active:
+            if not quiz.is_active or not quiz.is_student_eligible(user):
                 return None
 
             if QuizSubmission.objects.filter(student=user, quiz_id=quiz_id).exists():

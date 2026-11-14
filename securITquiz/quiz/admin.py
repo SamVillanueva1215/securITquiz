@@ -1,20 +1,79 @@
 
+from django import forms
 from django.contrib import admin
 from .models import (
+    Section,
+    Subject,
     StudentProfile,
     InstructorProfile,
     Quiz,
     Question,
     QuizSubmission,
     SecurityLog,
-    AuditLog
+    AuditLog,
 )
+
+
+class SubjectAdminForm(forms.ModelForm):
+    class Meta:
+        model = Subject
+        fields = '__all__'
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if 'instructors' in self.fields:
+            self.fields['instructors'].queryset = (
+                InstructorProfile.objects.filter(status='APPROVED')
+                .select_related('user')
+                .order_by('full_name')
+            )
+
+    def clean_instructors(self):
+        instructors = self.cleaned_data.get('instructors')
+        if instructors is not None:
+            non_approved = [inst for inst in instructors if inst.status != 'APPROVED']
+            if non_approved:
+                raise forms.ValidationError(
+                    "Only approved instructors may be assigned to teach a subject."
+                )
+        return instructors
+
+
+@admin.register(Subject)
+class SubjectAdmin(admin.ModelAdmin):
+    form = SubjectAdminForm
+    list_display = ('code', 'name', 'is_active', 'get_instructors', 'created_at')
+    list_filter = ('is_active', 'created_at', 'instructors')
+    search_fields = ('code', 'name', 'description', 'instructors__full_name', 'instructors__user__username')
+    filter_horizontal = ('instructors',)
+
+    @admin.display(description='Assigned Instructors')
+    def get_instructors(self, obj):
+        return ", ".join(inst.full_name for inst in obj.instructors.all()) or "—"
+
+    def formfield_for_manytomany(self, db_field, request, **kwargs):
+        if db_field.name == 'instructors':
+            kwargs['queryset'] = (
+                InstructorProfile.objects.filter(status='APPROVED')
+                .select_related('user')
+                .order_by('full_name')
+            )
+        return super().formfield_for_manytomany(db_field, request, **kwargs)
+
+
+@admin.register(Section)
+class SectionAdmin(admin.ModelAdmin):
+    list_display = ('name', 'academic_year', 'is_active', 'created_at')
+    list_filter = ('is_active', 'academic_year', 'created_at')
+    search_fields = ('name', 'academic_year')
 
 
 @admin.register(StudentProfile)
 class StudentProfileAdmin(admin.ModelAdmin):
-    list_display = ('full_name', 'student_id', 'user')
-    search_fields = ('full_name', 'student_id', 'user__username')
+    list_display = ('full_name', 'student_id', 'user', 'section')
+    list_filter = ('section', 'enrolled_subjects')
+    search_fields = ('full_name', 'student_id', 'user__username', 'section__name', 'enrolled_subjects__code')
+    filter_horizontal = ('enrolled_subjects',)
 
 
 @admin.register(InstructorProfile)
@@ -24,14 +83,19 @@ class InstructorProfileAdmin(admin.ModelAdmin):
         'user',
         'department',
         'status',
+        'get_assigned_subjects',
         'requested_at',
         'reviewed_at',
         'reviewed_by',
     )
-    list_filter = ('status', 'department', 'requested_at')
-    search_fields = ('full_name', 'user__username', 'user__email', 'department')
+    list_filter = ('status', 'department', 'subjects', 'requested_at')
+    search_fields = ('full_name', 'user__username', 'user__email', 'department', 'subjects__code', 'subjects__name')
     readonly_fields = ('requested_at', 'reviewed_at', 'reviewed_by')
     actions = ['approve_instructors', 'reject_instructors']
+
+    @admin.display(description='Assigned Subjects')
+    def get_assigned_subjects(self, obj):
+        return ", ".join(subj.code for subj in obj.subjects.all()) or "—"
 
     @admin.action(description="Approve selected instructor applications")
     def approve_instructors(self, request, queryset):
@@ -58,8 +122,10 @@ class InstructorProfileAdmin(admin.ModelAdmin):
 
 @admin.register(Quiz)
 class QuizAdmin(admin.ModelAdmin):
-    list_display = ('title', 'created_by', 'deadline', 'created_at')
-    search_fields = ('title', 'created_by__username')
+    list_display = ('title', 'subject', 'created_by', 'is_active', 'deadline', 'created_at')
+    list_filter = ('is_active', 'results_released', 'subject', 'sections', 'created_at')
+    search_fields = ('title', 'created_by__username', 'subject__code', 'subject__name', 'sections__name')
+    filter_horizontal = ('sections',)
 
 
 @admin.register(Question)
