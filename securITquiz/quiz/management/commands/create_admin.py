@@ -18,6 +18,17 @@ ADMIN_SCOPED_PERMISSIONS = (
     ('quiz', 'view_auditlog'),
     ('quiz', 'view_securitylog'),
     ('auth', 'view_user'),
+
+    ('quiz', 'view_section'),
+    ('quiz', 'add_section'),
+    ('quiz', 'change_section'),
+
+    ('quiz', 'view_subject'),
+    ('quiz', 'add_subject'),
+    ('quiz', 'change_subject'),
+
+    ('quiz', 'view_studentprofile'),
+    ('quiz', 'change_studentprofile'),
 )
 
 # Deterministic signed 64-bit advisory lock key for PostgreSQL bootstrap serialization

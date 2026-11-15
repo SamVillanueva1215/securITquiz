@@ -242,11 +242,13 @@
                     {% elif group.name == "Instructor" %}
                         <a href="{% url 'instructor_dashboard' %}">Instructor Dashboard</a>
                     {% elif group.name == "Administrator" %}
+                        <a href="{% url 'admin:index' %}">Admin Console</a>
                         <a href="{% url 'security_logs' %}">Security Logs</a>
                     {% endif %}
                 {% endfor %}
                 {% if user.is_superuser %}
                     {% if not user.groups.all or "Administrator" not in user.groups.values_list %}
+                        <a href="{% url 'admin:index' %}">Admin Console</a>
                         <a href="{% url 'security_logs' %}">Security Logs</a>
                     {% endif %}
                 {% endif %}
