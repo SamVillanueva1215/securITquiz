@@ -8,14 +8,17 @@ from django.contrib.auth import login, logout, authenticate
 from django.contrib.auth.models import User
 from django.contrib.sessions.models import Session
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, connection, models, transaction
 from django.http import HttpResponse, HttpResponseNotAllowed, JsonResponse
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.crypto import constant_time_compare
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.contrib.auth.decorators import login_required
 
 from .models import (
+    Section,
+    Subject,
     Quiz,
     QuizSubmission,
     Question,
@@ -985,20 +988,44 @@ def user_logout(request):
 @student_required
 def student_dashboard(request):
     """
-    Renders available active quizzes and completed student submissions.
+    Renders available active quizzes (filtered by server-side subject and section
+    eligibility) and completed student submissions.
     """
-    available_quizzes = Quiz.objects.filter(is_active=True).order_by('-created_at')
+    active_quizzes = (
+        Quiz.objects.filter(is_active=True)
+        .select_related('subject')
+        .prefetch_related('sections')
+        .order_by('-created_at')
+    )
+    available_quizzes = [
+        quiz for quiz in active_quizzes
+        if quiz.is_student_eligible(request.user)
+    ]
 
     completed_submissions = QuizSubmission.objects.filter(
         student=request.user
-    ).select_related('quiz')
+    ).select_related('quiz', 'quiz__subject')
 
     completed_quiz_ids = set(completed_submissions.values_list('quiz_id', flat=True))
+    student_profile = (
+        StudentProfile.objects.filter(user=request.user)
+        .select_related('section')
+        .prefetch_related('enrolled_subjects')
+        .first()
+    )
+    enrolled_subjects = (
+        student_profile.enrolled_subjects.filter(is_active=True).order_by('code', 'name')
+        if student_profile
+        else Subject.objects.none()
+    )
 
     return render(request, 'quiz/student_dashboard.html', {
         'available_quizzes': available_quizzes,
         'completed_quizzes': completed_submissions,
         'completed_quiz_ids': completed_quiz_ids,
+        'student_profile': student_profile,
+        'student_section': student_profile.section if student_profile else None,
+        'enrolled_subjects': enrolled_subjects,
         'now': timezone.now()
     })
 
@@ -1009,13 +1036,34 @@ def verify_quiz_pin(request, quiz_id):
     Renders the Access PIN verification page.
     Required before starting or resuming an exam attempt.
     """
-    quiz = get_object_or_404(Quiz, id=quiz_id)
+    quiz = get_object_or_404(
+        Quiz.objects.select_related('subject').prefetch_related('sections'),
+        id=quiz_id,
+    )
     ip = get_client_ip(request)
 
     # 1. Verify quiz is active
     if not quiz.is_active:
         messages.error(request, f"The quiz '{quiz.title}' is currently inactive and not accepting attempts.")
         return redirect('student_dashboard')
+
+    # 1b. Enforce server-side Subject and Section access control
+    is_eligible, denial_reason = quiz.check_student_access(request.user)
+    if not is_eligible:
+        AuditLog.objects.create(
+            actor=request.user,
+            actor_username=request.user.username,
+            action='UNAUTHORIZED_ACCESS_ATTEMPT',
+            ip_address=ip,
+            device_id=get_or_create_device_id(request),
+            quiz=quiz,
+            status='DENIED',
+            details=f"Unauthorized student quiz PIN access blocked for '{quiz.title}': {denial_reason}",
+        )
+        return render(request, 'quiz/403.html', {
+            'required_roles': ['Authorized Subject / Section Student'],
+            'error_message': denial_reason,
+        }, status=403)
 
     # 2. Verify deadline
     if quiz.deadline and timezone.now() > quiz.deadline:
@@ -1036,24 +1084,67 @@ def verify_quiz_pin(request, quiz_id):
         messages.error(request, f"The quiz '{quiz.title}' has no questions available.")
         return redirect('student_dashboard')
 
-    # 5. Check if attempt is in-progress
+    # 5. Check if attempt is in-progress or already completed
     existing_attempt = QuizAttempt.objects.filter(
         student=request.user,
         quiz=quiz,
-        is_completed=False
     ).first()
+    if existing_attempt and existing_attempt.is_completed:
+        messages.warning(request, f"You have already submitted '{quiz.title}'. You cannot retake this quiz.")
+        return redirect('student_dashboard')
 
     session_pin_key = f'pin_verified_quiz_{quiz.id}'
 
-    # 6. Handle PIN verification
+    # 6. Handle PIN verification (with constant-time compare and server-side failure throttling)
+    pin_max_failed_attempts = 5
+    pin_throttle_window_minutes = 5
+
     if request.method == 'POST':
         form = PinVerificationForm(request.POST)
+        throttle_cutoff = timezone.now() - datetime.timedelta(minutes=pin_throttle_window_minutes)
+        recent_failed_attempts = AuditLog.objects.filter(
+            actor=request.user,
+            quiz=quiz,
+            action='PIN_VERIFY_FAILED',
+            timestamp__gte=throttle_cutoff,
+        ).count()
+        if recent_failed_attempts >= pin_max_failed_attempts:
+            AuditLog.objects.create(
+                actor=request.user,
+                actor_username=request.user.username,
+                action='PIN_VERIFY_FAILED',
+                ip_address=ip,
+                quiz=quiz,
+                status='THROTTLED',
+                details="PIN verification throttled due to excessive failed attempts.",
+            )
+            messages.error(
+                request,
+                "Too many failed PIN attempts. Please wait a few minutes before trying again."
+            )
+            return render(request, 'quiz/verify_pin.html', {
+                'quiz': quiz,
+                'form': form,
+                'has_in_progress_attempt': bool(existing_attempt),
+            }, status=429)
+
         if form.is_valid():
             entered_pin = form.cleaned_data['access_pin'].strip().upper()
-            if entered_pin == quiz.access_pin.strip().upper():
+            expected_pin = quiz.access_pin.strip().upper()
+            if constant_time_compare(entered_pin, expected_pin):
                 request.session[session_pin_key] = True
                 request.session[f'verified_quiz_{quiz.id}_user_{request.user.id}'] = True
                 request.session.pop(f'quiz_{quiz.id}_rendered', None)
+
+                AuditLog.objects.create(
+                    actor=request.user,
+                    actor_username=request.user.username,
+                    action='PIN_VERIFY_SUCCESS',
+                    ip_address=ip,
+                    quiz=quiz,
+                    status='SUCCESS',
+                    details=f"Access PIN verified for '{quiz.title}'.",
+                )
 
                 if existing_attempt:
                     AuditLog.objects.create(
@@ -1132,18 +1223,35 @@ def take_quiz(request, quiz_id):
     - Automatic submission on timer expiration.
     - Stable question randomization across attempt.
     """
-    quiz = get_object_or_404(Quiz, id=quiz_id)
+    quiz = get_object_or_404(
+        Quiz.objects.select_related('subject').prefetch_related('sections'),
+        id=quiz_id,
+    )
     ip = get_client_ip(request)
 
-    # 1. Verify deadline
-    if quiz.deadline and timezone.now() > quiz.deadline:
-        messages.error(
-            request,
-            f"The deadline for '{quiz.title}' has passed. Submissions are no longer accepted."
-        )
+    # 0. Verify quiz is active and student is authorized for the quiz's Subject & Sections
+    if not quiz.is_active:
+        messages.error(request, f"The quiz '{quiz.title}' is currently inactive and not accepting attempts.")
         return redirect('student_dashboard')
 
-    # 2. Prevent duplicate submissions
+    is_eligible, denial_reason = quiz.check_student_access(request.user)
+    if not is_eligible:
+        AuditLog.objects.create(
+            actor=request.user,
+            actor_username=request.user.username,
+            action='UNAUTHORIZED_ACCESS_ATTEMPT',
+            ip_address=ip,
+            device_id=get_or_create_device_id(request),
+            quiz=quiz,
+            status='DENIED',
+            details=f"Unauthorized student quiz access blocked for '{quiz.title}': {denial_reason}",
+        )
+        return render(request, 'quiz/403.html', {
+            'required_roles': ['Authorized Subject / Section Student'],
+            'error_message': denial_reason,
+        }, status=403)
+
+    # 1. Prevent duplicate submissions
     existing_submission = QuizSubmission.objects.filter(
         student=request.user,
         quiz=quiz
@@ -1151,6 +1259,21 @@ def take_quiz(request, quiz_id):
     if existing_submission:
         messages.warning(request, f"You have already submitted '{quiz.title}'.")
         return redirect('quiz_result', submission_id=existing_submission.id)
+
+    # 2. Verify deadline (finalize any active in-progress attempt using previously saved answers)
+    if quiz.deadline and timezone.now() > quiz.deadline:
+        active_attempt = QuizAttempt.objects.filter(
+            student=request.user,
+            quiz=quiz,
+            is_completed=False,
+        ).first()
+        if active_attempt:
+            return _finalize_quiz_submission(request, quiz, active_attempt, is_timeout=True)
+        messages.error(
+            request,
+            f"The deadline for '{quiz.title}' has passed. Submissions are no longer accepted."
+        )
+        return redirect('student_dashboard')
 
     # 3. Check PIN session authorization (supporting both session keys)
     session_pin_key = f'pin_verified_quiz_{quiz.id}'
@@ -1216,6 +1339,7 @@ def take_quiz(request, quiz_id):
             if remaining_seconds <= 0:
                 return _finalize_quiz_submission(request, quiz, attempt, is_timeout=True)
 
+            prev_locked = {str(qid) for qid in (attempt.locked_question_ids or [])}
             try:
                 attempt.save_answers_from_post(request.POST)
             except ValidationError as exc:
@@ -1224,18 +1348,37 @@ def take_quiz(request, quiz_id):
                 request.session.pop(rendered_key, None)
                 return redirect('take_quiz', quiz_id=quiz.id)
 
+            newly_locked = [
+                str(qid) for qid in (attempt.locked_question_ids or [])
+                if str(qid) not in prev_locked
+            ]
+            if newly_locked:
+                AuditLog.objects.create(
+                    actor=request.user,
+                    actor_username=request.user.username,
+                    action='ANSWER_SAVED_LOCKED',
+                    ip_address=ip,
+                    quiz=quiz,
+                    status='LOCKED',
+                    details=f"Locked question ID(s): {', '.join(newly_locked)}.",
+                )
+
             action = request.POST.get('action', 'submit_all')
             if action == 'submit_all' or action == 'submit':
                 return _finalize_quiz_submission(request, quiz, attempt, is_timeout=False)
 
+            request.session.pop(rendered_key, None)
             return redirect('take_quiz', quiz_id=quiz.id)
 
     # 4. GET request: Fetch or create active attempt
     attempt = QuizAttempt.objects.filter(
         student=request.user,
         quiz=quiz,
-        is_completed=False
     ).first()
+
+    if attempt and attempt.is_completed:
+        messages.warning(request, f"You have already submitted '{quiz.title}'.")
+        return redirect('student_dashboard')
 
     if not attempt:
         qids = list(quiz.questions.values_list('id', flat=True))
@@ -1269,9 +1412,10 @@ def take_quiz(request, quiz_id):
     if not ordered_questions:
         ordered_questions = list(quiz.questions.all())
 
+    locked_set = {str(qid) for qid in (attempt.locked_question_ids or [])}
     questions_with_status = []
     for q in ordered_questions:
-        is_locked = str(q.id) in attempt.locked_question_ids
+        is_locked = str(q.id) in locked_set
         saved_ans = attempt.saved_answers.get(str(q.id), '')
         questions_with_status.append({
             'question': q,
@@ -1304,12 +1448,32 @@ def save_quiz_progress(request, quiz_id):
 
     now = timezone.now()
     with transaction.atomic():
-        quiz = get_object_or_404(Quiz, id=quiz_id)
+        quiz = get_object_or_404(
+            Quiz.objects.select_related('subject').prefetch_related('sections'),
+            id=quiz_id,
+        )
 
         if not quiz.is_active:
             return JsonResponse({
                 'status': 'error',
                 'message': 'This quiz is currently inactive and no longer accepting answers.',
+            }, status=403)
+
+        is_eligible, denial_reason = quiz.check_student_access(request.user)
+        if not is_eligible:
+            AuditLog.objects.create(
+                actor=request.user,
+                actor_username=request.user.username,
+                action='UNAUTHORIZED_ACCESS_ATTEMPT',
+                ip_address=get_client_ip(request),
+                device_id=get_or_create_device_id(request),
+                quiz=quiz,
+                status='DENIED',
+                details=f"Unauthorized student quiz progress save blocked for '{quiz.title}': {denial_reason}",
+            )
+            return JsonResponse({
+                'status': 'error',
+                'message': denial_reason,
             }, status=403)
 
         if quiz.deadline and now > quiz.deadline:
@@ -1331,17 +1495,37 @@ def save_quiz_progress(request, quiz_id):
         if attempt.deadline and now > attempt.deadline:
             return JsonResponse({'status': 'error', 'message': 'Attempt timer has expired.'}, status=400)
 
+        prev_locked = {str(qid) for qid in (attempt.locked_question_ids or [])}
         try:
             attempt.save_answers_from_post(request.POST)
         except ValidationError as exc:
             err_msg = exc.messages[0] if getattr(exc, 'messages', None) else 'Invalid answer submission.'
             return JsonResponse({'status': 'error', 'message': err_msg}, status=400)
 
+        newly_locked = [
+            str(qid) for qid in (attempt.locked_question_ids or [])
+            if str(qid) not in prev_locked
+        ]
+        if newly_locked:
+            AuditLog.objects.create(
+                actor=request.user,
+                actor_username=request.user.username,
+                action='ANSWER_SAVED_LOCKED',
+                ip_address=get_client_ip(request),
+                quiz=quiz,
+                status='LOCKED',
+                details=f"Locked question ID(s): {', '.join(newly_locked)}.",
+            )
+
         saved_count = len(attempt.saved_answers or {})
+        locked_ids = [str(qid) for qid in (attempt.locked_question_ids or [])]
+        current_idx = attempt.current_question_index
 
     return JsonResponse({
         'status': 'saved',
         'saved_count': saved_count,
+        'locked_question_ids': locked_ids,
+        'current_question_index': current_idx,
     })
 
 
@@ -1555,15 +1739,34 @@ def student_profile(request):
     """
     Renders the student profile page, account security status, and completed exams history.
     """
-    profile, _ = StudentProfile.objects.get_or_create(
-        user=request.user,
-        defaults={'full_name': request.user.get_full_name() or request.user.username, 'student_id': 'N/A'}
+    profile = (
+        StudentProfile.objects.filter(user=request.user)
+        .select_related('section')
+        .prefetch_related('enrolled_subjects')
+        .first()
     )
-    submissions = QuizSubmission.objects.filter(student=request.user).select_related('quiz').order_by('-submitted_at')
+    if profile is None:
+        default_student_id = (
+            'N/A'
+            if not StudentProfile.objects.filter(student_id='N/A').exists()
+            else f'N/A-{request.user.id}'
+        )
+        profile = StudentProfile.objects.create(
+            user=request.user,
+            full_name=request.user.get_full_name() or request.user.username,
+            student_id=default_student_id,
+        )
+    enrolled_subjects = profile.enrolled_subjects.filter(is_active=True).order_by('code', 'name')
+    submissions = (
+        QuizSubmission.objects.filter(student=request.user)
+        .select_related('quiz', 'quiz__subject')
+        .order_by('-submitted_at')
+    )
     active_session = ActiveSession.objects.filter(user=request.user).first()
 
     return render(request, 'quiz/student_profile.html', {
         'profile': profile,
+        'enrolled_subjects': enrolled_subjects,
         'submissions': submissions,
         'active_session': active_session,
     })
@@ -1573,16 +1776,82 @@ def student_profile(request):
 # Instructor Views & Management
 # ==============================================================================
 
+def _get_instructor_assigned_subjects(user):
+    """
+    Returns active Subject queryset assigned to an approved instructor user.
+    """
+    try:
+        profile = user.instructor_profile
+    except (AttributeError, InstructorProfile.DoesNotExist):
+        return Subject.objects.none()
+    if not profile or not profile.is_authorized():
+        return Subject.objects.none()
+    return Subject.objects.filter(
+        is_active=True,
+        instructors=profile,
+    ).order_by('code', 'name')
+
+
+def _is_instructor_authorized_for_quiz(user, quiz):
+    """
+    Verifies that `user` owns `quiz` AND, if `quiz.subject_id` is set,
+    that `quiz.subject` is active and assigned to `user`'s approved InstructorProfile.
+    """
+    if quiz.created_by_id != user.id:
+        return False
+    if quiz.subject_id is not None:
+        if not quiz.subject or not quiz.subject.is_active:
+            return False
+        if not _get_instructor_assigned_subjects(user).filter(pk=quiz.subject_id).exists():
+            return False
+    return True
+
+
+def _filter_authorized_quiz_submissions(quiz, submissions_qs):
+    """
+    Filters a QuizSubmission queryset so an instructor only views submissions from
+    students within the quiz's authorized subject and sections (when restricted).
+    Unrestricted quizzes (no subject and no sections) return all submissions.
+    """
+    if quiz.subject_id is not None:
+        submissions_qs = submissions_qs.filter(
+            student__student_profile__enrolled_subjects=quiz.subject,
+        )
+    if quiz.sections.exists():
+        active_sections = quiz.sections.filter(is_active=True)
+        submissions_qs = submissions_qs.filter(
+            student__student_profile__section__in=active_sections,
+        )
+    return submissions_qs.distinct()
+
+
 @instructor_required
 def instructor_dashboard(request):
-    quizzes = Quiz.objects.filter(
-        created_by=request.user
-    ).order_by('-created_at')
+    assigned_subjects = _get_instructor_assigned_subjects(request.user)
+    quizzes = (
+        Quiz.objects.filter(created_by=request.user)
+        .filter(models.Q(subject__isnull=True) | models.Q(subject__in=assigned_subjects))
+        .select_related('subject')
+        .prefetch_related('sections')
+        .order_by('-created_at')
+    )
+    authorized_students = (
+        StudentProfile.objects.filter(
+            enrolled_subjects__in=assigned_subjects,
+            user__is_active=True,
+        )
+        .select_related('user', 'section')
+        .prefetch_related('enrolled_subjects')
+        .distinct()
+        .order_by('full_name')
+    )
 
     is_admin = request.user.groups.filter(name='Administrator').exists() or request.user.is_superuser
 
     return render(request, 'quiz/instructor_dashboard.html', {
         'quizzes': quizzes,
+        'assigned_subjects': assigned_subjects,
+        'authorized_students': authorized_students,
         'is_administrator': is_admin,
     })
 
@@ -1592,8 +1861,8 @@ def toggle_quiz_status(request, quiz_id):
     """
     Toggles a quiz between Active (visible to students) and Inactive.
     """
-    quiz = get_object_or_404(Quiz, id=quiz_id)
-    if quiz.created_by != request.user:
+    quiz = get_object_or_404(Quiz.objects.select_related('subject'), id=quiz_id)
+    if not _is_instructor_authorized_for_quiz(request.user, quiz):
         return render(request, 'quiz/403.html', {'required_roles': ['Quiz Owner']}, status=403)
 
     if request.method == 'POST':
@@ -1619,8 +1888,8 @@ def toggle_quiz_results(request, quiz_id):
     """
     Toggles whether quiz results, scores, and answer reviews are released to students.
     """
-    quiz = get_object_or_404(Quiz, id=quiz_id)
-    if quiz.created_by != request.user:
+    quiz = get_object_or_404(Quiz.objects.select_related('subject'), id=quiz_id)
+    if not _is_instructor_authorized_for_quiz(request.user, quiz):
         return render(request, 'quiz/403.html', {'required_roles': ['Quiz Owner']}, status=403)
 
     if request.method == 'POST':
@@ -1653,14 +1922,22 @@ def instructor_quiz_results(request, quiz_id):
     Displays the quiz results, detailed analytics, most frequently missed questions,
     and individual student submission records with DSA verification.
     """
-    quiz = get_object_or_404(Quiz, id=quiz_id)
+    quiz = get_object_or_404(
+        Quiz.objects.select_related('subject').prefetch_related('sections'),
+        id=quiz_id,
+    )
 
-    if quiz.created_by != request.user:
+    if not _is_instructor_authorized_for_quiz(request.user, quiz):
         return render(request, 'quiz/403.html', {'required_roles': ['Quiz Owner']}, status=403)
 
-    submissions = QuizSubmission.objects.filter(
-        quiz=quiz
-    ).select_related('student', 'student__student_profile').order_by('-submitted_at')
+    submissions = _filter_authorized_quiz_submissions(
+        quiz,
+        QuizSubmission.objects.filter(quiz=quiz).select_related(
+            'student',
+            'student__student_profile',
+            'student__student_profile__section',
+        ),
+    ).order_by('-submitted_at')
 
     submissions_with_status = []
     for sub in submissions:
@@ -1769,13 +2046,21 @@ def export_quiz_results(request, quiz_id):
     Exports quiz results to CSV (Excel-compatible with UTF-8 BOM).
     Restricted to the instructor who owns the quiz.
     """
-    quiz = get_object_or_404(Quiz, id=quiz_id)
-    if quiz.created_by != request.user:
+    quiz = get_object_or_404(
+        Quiz.objects.select_related('subject').prefetch_related('sections'),
+        id=quiz_id,
+    )
+    if not _is_instructor_authorized_for_quiz(request.user, quiz):
         return render(request, 'quiz/403.html', {'required_roles': ['Quiz Owner']}, status=403)
 
-    submissions = QuizSubmission.objects.filter(
-        quiz=quiz
-    ).select_related('student', 'student__student_profile').order_by('-submitted_at')
+    submissions = _filter_authorized_quiz_submissions(
+        quiz,
+        QuizSubmission.objects.filter(quiz=quiz).select_related(
+            'student',
+            'student__student_profile',
+            'student__student_profile__section',
+        ),
+    ).order_by('-submitted_at')
 
     response = HttpResponse(content_type='text/csv; charset=utf-8')
     response['Content-Disposition'] = f'attachment; filename="{quiz.title.replace(" ", "_")}_results.csv"'
@@ -1855,12 +2140,29 @@ def instructor_submission_detail(request, submission_id):
     Renders individual student submission review for instructors with DSA verification.
     """
     submission = get_object_or_404(
-        QuizSubmission.objects.select_related('quiz', 'student', 'student__student_profile'),
+        QuizSubmission.objects.select_related(
+            'quiz',
+            'quiz__subject',
+            'student',
+            'student__student_profile',
+            'student__student_profile__section',
+        ),
         id=submission_id
     )
 
-    if submission.quiz.created_by != request.user:
+    if not _is_instructor_authorized_for_quiz(request.user, submission.quiz):
         return render(request, 'quiz/403.html', {'required_roles': ['Quiz Owner']}, status=403)
+
+    if (
+        (submission.quiz.subject_id is not None or submission.quiz.sections.exists())
+        and not submission.quiz.is_student_eligible(submission.student)
+    ):
+        return render(
+            request,
+            'quiz/403.html',
+            {'required_roles': ['Authorized Subject / Section Instructor']},
+            status=403,
+        )
 
     timestamp_str = submission.submitted_at.isoformat()
     has_sig = bool(submission.dsa_signature and submission.dsa_signature.strip())
@@ -1966,8 +2268,35 @@ def create_quiz(request):
     """
     Creates a new quiz with atomic transaction and validation.
     """
+    assigned_subjects = _get_instructor_assigned_subjects(request.user)
+
     if request.method == 'POST':
-        form = QuizForm(request.POST)
+        raw_subject = request.POST.get('subject', '').strip()
+        if raw_subject:
+            if not raw_subject.isdigit() or not assigned_subjects.filter(pk=int(raw_subject)).exists():
+                AuditLog.objects.create(
+                    actor=request.user,
+                    actor_username=request.user.username,
+                    action='UNAUTHORIZED_ACCESS_ATTEMPT',
+                    ip_address=get_client_ip(request),
+                    device_id=get_or_create_device_id(request),
+                    status='DENIED',
+                    details=(
+                        f"Instructor '{request.user.username}' attempted to create a quiz "
+                        f"for unauthorized subject ID '{raw_subject}'."
+                    ),
+                )
+                return render(
+                    request,
+                    'quiz/403.html',
+                    {
+                        'required_roles': ['Assigned Subject Instructor'],
+                        'error_message': 'Access Denied: You are not authorized to create quizzes for the selected subject.',
+                    },
+                    status=403,
+                )
+
+        form = QuizForm(request.POST, instructor=request.user)
         questions_json = request.POST.get('questions_data')
         raw_questions = []
         if questions_json:
@@ -1986,6 +2315,7 @@ def create_quiz(request):
                     quiz = form.save(commit=False)
                     quiz.created_by = request.user
                     quiz.save()
+                    form.save_m2m()
 
                     for q_data in validated_questions:
                         Question.objects.create(
@@ -2026,16 +2356,20 @@ def create_quiz(request):
 
     else:
         initial_pin = generate_secure_pin()
-        form = QuizForm(initial={
-            'access_pin': initial_pin,
-            'time_limit_minutes': 15,
-            'passing_percentage': 50.0,
-            'is_active': True,
-        })
+        form = QuizForm(
+            initial={
+                'access_pin': initial_pin,
+                'time_limit_minutes': 15,
+                'passing_percentage': 50.0,
+                'is_active': True,
+            },
+            instructor=request.user,
+        )
         raw_questions = []
 
     return render(request, 'quiz/create_quiz.html', {
         'form': form,
+        'assigned_subjects': assigned_subjects,
         'existing_questions_json': json.dumps(raw_questions) if raw_questions else '[]'
     })
 
@@ -2045,13 +2379,44 @@ def edit_quiz(request, quiz_id):
     """
     Allows instructors to edit an existing quiz and questions with ownership check.
     """
-    quiz = get_object_or_404(Quiz, id=quiz_id)
+    quiz = get_object_or_404(
+        Quiz.objects.select_related('subject').prefetch_related('sections'),
+        id=quiz_id,
+    )
 
-    if quiz.created_by != request.user:
+    if not _is_instructor_authorized_for_quiz(request.user, quiz):
         return render(request, 'quiz/403.html', {'required_roles': ['Quiz Owner']}, status=403)
 
+    assigned_subjects = _get_instructor_assigned_subjects(request.user)
+
     if request.method == 'POST':
-        form = QuizForm(request.POST, instance=quiz)
+        raw_subject = request.POST.get('subject', '').strip()
+        if raw_subject:
+            if not raw_subject.isdigit() or not assigned_subjects.filter(pk=int(raw_subject)).exists():
+                AuditLog.objects.create(
+                    actor=request.user,
+                    actor_username=request.user.username,
+                    action='UNAUTHORIZED_ACCESS_ATTEMPT',
+                    ip_address=get_client_ip(request),
+                    device_id=get_or_create_device_id(request),
+                    quiz=quiz,
+                    status='DENIED',
+                    details=(
+                        f"Instructor '{request.user.username}' attempted to reassign quiz '{quiz.title}' "
+                        f"to unauthorized subject ID '{raw_subject}'."
+                    ),
+                )
+                return render(
+                    request,
+                    'quiz/403.html',
+                    {
+                        'required_roles': ['Assigned Subject Instructor'],
+                        'error_message': 'Access Denied: You are not authorized to assign quizzes to the selected subject.',
+                    },
+                    status=403,
+                )
+
+        form = QuizForm(request.POST, instance=quiz, instructor=request.user)
         questions_json = request.POST.get('questions_data')
         raw_questions = []
         if questions_json:
@@ -2132,7 +2497,7 @@ def edit_quiz(request, quiz_id):
                 messages.error(request, err)
 
     else:
-        form = QuizForm(instance=quiz)
+        form = QuizForm(instance=quiz, instructor=request.user)
 
     existing_questions = [
         {
@@ -2151,5 +2516,6 @@ def edit_quiz(request, quiz_id):
     return render(request, 'quiz/edit_quiz.html', {
         'form': form,
         'quiz': quiz,
+        'assigned_subjects': assigned_subjects,
         'existing_questions_json': json.dumps(existing_questions)
     })

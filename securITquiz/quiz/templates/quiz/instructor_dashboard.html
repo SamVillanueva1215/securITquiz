@@ -9,12 +9,30 @@
             {% endif %}
         </div>
     </div>
-    
+
+    <!-- Assigned Subjects Overview -->
+    <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px 20px; margin-bottom: 25px;">
+        <h3 style="color: #003366; margin: 0 0 10px 0; font-size: 16px;">📚 Assigned Subjects</h3>
+        {% if assigned_subjects %}
+            <div style="display: flex; flex-wrap: wrap; gap: 10px;">
+                {% for subj in assigned_subjects %}
+                    <span class="badge badge-info" style="font-size: 13px; padding: 6px 12px;">
+                        <strong>{{ subj.code }}</strong> &mdash; {{ subj.name }}
+                    </span>
+                {% endfor %}
+            </div>
+        {% else %}
+            <p style="margin: 0; font-size: 13px; color: #666;">
+                No subjects are currently assigned to your instructor profile.
+            </p>
+        {% endif %}
+    </div>
+
     <h3 style="color: #003366; border-bottom: 2px solid #FFD700; padding-bottom: 8px;">Managed Quizzes</h3>
     <table>
         <thead>
             <tr>
-                <th>Title</th>
+                <th>Title &amp; Academic Scope</th>
                 <th>Access PIN</th>
                 <th>Time</th>
                 <th>Pass Req.</th>
@@ -28,6 +46,22 @@
             <tr>
                 <td>
                     <strong>{{ quiz.title }}</strong><br>
+                    <span style="font-size: 11px; color: #555;">
+                        Subject:
+                        {% if quiz.subject %}
+                            <strong>{{ quiz.subject.code }} - {{ quiz.subject.name }}</strong>
+                        {% else %}
+                            <em>Unrestricted</em>
+                        {% endif %}
+                        &bull; Sections:
+                        {% with quiz_sections=quiz.sections.all %}
+                            {% if quiz_sections %}
+                                {% for sec in quiz_sections %}{{ sec.name }}{% if not forloop.last %}, {% endif %}{% endfor %}
+                            {% else %}
+                                <em>All Sections</em>
+                            {% endif %}
+                        {% endwith %}
+                    </span><br>
                     <span style="font-size: 11px; color: #777;">Deadline: {{ quiz.deadline|date:"M d, Y h:i A" }}</span>
                 </td>
                 <td><code style="font-size: 14px; font-weight: bold; color: #003366; background: #eef5fc; padding: 3px 6px; border-radius: 3px;">{{ quiz.access_pin }}</code></td>
@@ -73,4 +107,34 @@
             {% endfor %}
         </tbody>
     </table>
+
+    {% if authorized_students %}
+    <h3 style="margin-top: 35px; color: #003366; border-bottom: 2px solid #003366; padding-bottom: 8px;">Enrolled Students in Assigned Subjects</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Student Name</th>
+                <th>Student ID</th>
+                <th>Section</th>
+                <th>Enrolled Subjects</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for stu in authorized_students %}
+            <tr>
+                <td><strong>{{ stu.full_name }}</strong> (@{{ stu.user.username }})</td>
+                <td>{{ stu.student_id }}</td>
+                <td>{% if stu.section %}{{ stu.section }}{% else %}<em>Unassigned</em>{% endif %}</td>
+                <td>
+                    {% for s in stu.enrolled_subjects.all %}
+                        {% if s in assigned_subjects %}
+                            <span class="badge badge-info">{{ s.code }}</span>
+                        {% endif %}
+                    {% endfor %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
 {% endblock %}

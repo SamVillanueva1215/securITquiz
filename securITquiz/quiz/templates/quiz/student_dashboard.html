@@ -1,12 +1,27 @@
 {% extends 'quiz/base.html' %}
 {% block content %}
-    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; margin-bottom: 25px;">
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; margin-bottom: 20px;">
         <h2 style="color: #003366; margin: 0;">Student Examination Dashboard</h2>
         <a href="{% url 'student_profile' %}" class="btn btn-secondary">
             👤 View My Profile
         </a>
     </div>
 
+    {% if student_profile %}
+    <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 18px; margin-bottom: 22px; font-size: 13px; color: #333;">
+        <strong>Section (Cohort):</strong>
+        {% if student_section %}<span class="badge badge-info">{{ student_section }}</span>{% else %}<em>Unassigned</em>{% endif %}
+        &nbsp;&bull;&nbsp;
+        <strong>Enrolled Subjects:</strong>
+        {% if enrolled_subjects %}
+            {% for subj in enrolled_subjects %}
+                <span class="badge badge-info">{{ subj.code }} - {{ subj.name }}</span>
+            {% endfor %}
+        {% else %}
+            <em>No subjects enrolled</em>
+        {% endif %}
+    </div>
+    {% endif %}
 
     <h3 style="color: #003366; border-bottom: 2px solid #FFD700; padding-bottom: 8px;">Available Quizzes</h3>
     <table>
@@ -24,6 +39,9 @@
             <tr>
                 <td>
                     <strong>{{ quiz.title }}</strong>
+                    {% if quiz.subject %}
+                        <span class="badge badge-info" style="margin-left: 6px;">{{ quiz.subject.code }}</span>
+                    {% endif %}
                     {% if quiz.description %}<br><span style="font-size: 11px; color: #666;">{{ quiz.description|truncatechars:60 }}</span>{% endif %}
                 </td>
                 <td>{{ quiz.time_limit_minutes }} mins</td>

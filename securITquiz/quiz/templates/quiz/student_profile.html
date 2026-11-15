@@ -27,6 +27,26 @@
                     <span style="font-size: 12px; color: #666; font-weight: normal;">{{ profile.user.email }}</span>
                 </div>
             </div>
+
+            <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 14px;">
+                <div style="font-size: 11px; font-weight: bold; color: #555; text-transform: uppercase;">Section (Cohort)</div>
+                <div style="font-size: 16px; font-weight: bold; color: #003366; margin-top: 4px;">
+                    {% if profile.section %}{{ profile.section }}{% else %}Unassigned{% endif %}
+                </div>
+            </div>
+        </div>
+
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 14px; margin-bottom: 15px;">
+            <div style="font-size: 11px; font-weight: bold; color: #555; text-transform: uppercase; margin-bottom: 6px;">Enrolled Subjects</div>
+            {% if enrolled_subjects %}
+                <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                    {% for subj in enrolled_subjects %}
+                        <span class="badge badge-info">{{ subj.code }} &mdash; {{ subj.name }}</span>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <span style="font-size: 13px; color: #666;">No subjects currently enrolled.</span>
+            {% endif %}
         </div>
 
         <!-- Account Security Status (Part 9) -->
