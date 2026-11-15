@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 # Load local environment variables from .env
-load_dotenv(BASE_DIR / '.env')
+load_dotenv(BASE_DIR / '.env', override=False)
 
 # Load local .env files safely without overriding existing OS/deployment environment variables.
 for _env_file in (BASE_DIR / '.env', BASE_DIR.parent / '.env'):
@@ -124,7 +124,7 @@ IS_SERVERLESS = bool(IS_VERCEL or not os.access(BASE_DIR, os.W_OK))
 _DIRECT_DB_COMMANDS = {
     'migrate', 'makemigrations', 'sqlmigrate', 'showmigrations',
     'dbshell', 'inspectdb', 'flush', 'loaddata', 'dumpdata',
-    'create_admin', 'create_instructor', 'setup_roles',
+    'create_admin', 'create_instructor', 'setup_roles', 'test',
 }
 _invoked_subcommand = sys.argv[1] if len(sys.argv) > 1 else ''
 _prefer_direct_connection = (
