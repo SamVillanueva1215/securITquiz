@@ -37,6 +37,7 @@ class QuizSubmission(models.Model):
     percentage = models.FloatField()
     dsa_signature = models.TextField() # Stores the digital signature string
     submitted_at = models.DateTimeField(auto_now_add=True)
+    
 
     def __str__(self):
         return f"{self.student.username} - {self.quiz.title}"
