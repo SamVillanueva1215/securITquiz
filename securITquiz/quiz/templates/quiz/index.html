@@ -1,49 +1,105 @@
-
 {% extends 'quiz/base.html' %}
+{% load static %}
 
 {% block content %}
+<section class="hero-card" aria-labelledby="home-hero-title">
+    <div class="hero-brand">
+        <img src="{% static 'quiz/images/ua-logo.svg' %}"
+             alt="Official University Logo"
+             class="hero-logo">
+    </div>
+    <h1 id="home-hero-title" class="hero-title">Welcome to securITquiz</h1>
+    <span class="hero-eyebrow">Academic Examination Platform</span>
+    <p class="hero-lead">
+        A secure online examination platform built for academic assessments, combining
+        timed quiz delivery, automatic grading, Digital Signature Algorithm (DSA) and
+        SHA-256 submission verification, and centralized security audit logging.
+    </p>
 
-<h1 style="color: #003366;">
-    Welcome to securITquiz
-</h1>
-
-<p>
-    An online examination portal utilizing Digital Signature Algorithm
-    (DSA) verification for grade integrity, automated security logs,
-    and randomized quiz delivery.
-</p>
-
-<div style="margin-top: 25px;">
-
-    {% if user.is_authenticated %}
-
-        {% if user.groups.all.0.name == "Student" %}
-
-            <a href="{% url 'student_dashboard' %}" class="btn">
-                Go to Student Dashboard
+    <div class="hero-actions">
+        {% if user.is_authenticated %}
+            {% for group in user.groups.all %}
+                {% if group.name == "Student" %}
+                    <a href="{% url 'student_dashboard' %}" class="btn btn-primary btn-lg">
+                        Go to Student Dashboard
+                    </a>
+                    <a href="{% url 'student_profile' %}" class="btn btn-outline btn-lg">
+                        View My Profile
+                    </a>
+                {% elif group.name == "Instructor" %}
+                    <a href="{% url 'instructor_dashboard' %}" class="btn btn-primary btn-lg">
+                        Go to Instructor Dashboard
+                    </a>
+                    <a href="{% url 'instructor_my_students' %}" class="btn btn-gold btn-lg">
+                        My Students
+                    </a>
+                {% elif group.name == "Administrator" %}
+                    <a href="{% url 'security_logs' %}" class="btn btn-primary btn-lg">
+                        Security Logs
+                    </a>
+                    <a href="{% url 'admin:index' %}" class="btn btn-outline btn-lg">
+                        Admin Console
+                    </a>
+                {% endif %}
+            {% endfor %}
+            {% if user.is_superuser %}
+                {% if not user.groups.all or "Administrator" not in user.groups.values_list %}
+                    <a href="{% url 'security_logs' %}" class="btn btn-primary btn-lg">
+                        Security Logs
+                    </a>
+                    <a href="{% url 'admin:index' %}" class="btn btn-outline btn-lg">
+                        Admin Console
+                    </a>
+                {% endif %}
+            {% endif %}
+        {% else %}
+            <a href="{% url 'login' %}" class="btn btn-primary btn-lg">
+                Login
             </a>
-
-        {% elif user.groups.all.0.name == "Instructor" %}
-
-            <a href="{% url 'instructor_dashboard' %}" class="btn">
-                Go to Instructor Dashboard
+            <a href="{% url 'register' %}" class="btn btn-outline btn-lg">
+                Register
             </a>
-
         {% endif %}
+    </div>
+</section>
 
-    {% else %}
+<section class="feature-grid" aria-label="Platform capabilities">
+    <article class="feature-card">
+        <div class="feature-card__accent" aria-hidden="true"></div>
+        <h2 class="feature-card__title">Timed Examinations &amp; PIN Access</h2>
+        <p class="feature-card__text">
+            Quizzes are protected by 6-character instructor Access PINs, countdown timers,
+            strict deadlines, and automatic draft saving so students can review and revise
+            answers before final submission.
+        </p>
+    </article>
 
-        <a href="{% url 'login' %}" class="btn">
-            Login
-        </a>
+    <article class="feature-card">
+        <div class="feature-card__accent" aria-hidden="true"></div>
+        <h2 class="feature-card__title">DSA &amp; SHA-256 Grade Integrity</h2>
+        <p class="feature-card__text">
+            Submitted examinations are hashed with SHA-256 and signed using the Digital
+            Signature Algorithm (DSA) so instructors and students can verify that recorded
+            scores and answers remain unaltered.
+        </p>
+    </article>
 
-        <a href="{% url 'register' %}" class="btn"
-           style="margin-left: 10px;">
-            Register
-        </a>
+    <article class="feature-card">
+        <div class="feature-card__accent" aria-hidden="true"></div>
+        <h2 class="feature-card__title">Automatic Grading &amp; Result Controls</h2>
+        <p class="feature-card__text">
+            Supports Multiple Choice, True/False, and Identification questions with instant
+            automated scoring, instructor-controlled result release, and CSV reporting.
+        </p>
+    </article>
 
-    {% endif %}
-
-</div>
-
+    <article class="feature-card">
+        <div class="feature-card__accent" aria-hidden="true"></div>
+        <h2 class="feature-card__title">Role &amp; Session Security Monitoring</h2>
+        <p class="feature-card__text">
+            Enforces role-based access control, administrator approval for instructor
+            accounts, single active session policies, and centralized security audit logs.
+        </p>
+    </article>
+</section>
 {% endblock %}

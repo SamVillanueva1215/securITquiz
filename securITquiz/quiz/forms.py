@@ -20,7 +20,7 @@ class EmailOrUsernameAuthenticationForm(AuthenticationForm):
             attrs={
                 "placeholder": "Enter username or email",
                 "autofocus": True,
-                "style": "width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box;"
+                "class": "form-control",
             }
         )
     )
@@ -29,7 +29,7 @@ class EmailOrUsernameAuthenticationForm(AuthenticationForm):
         widget=forms.PasswordInput(
             attrs={
                 "placeholder": "Enter password",
-                "style": "width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box;"
+                "class": "form-control",
             }
         )
     )
@@ -79,6 +79,9 @@ class StudentRegistrationForm(UserCreationForm):
         ).order_by("name", "academic_year")
         self.fields["section"].queryset = active_sections
         self.has_active_sections = active_sections.exists()
+        for field_name, field in self.fields.items():
+            css_class = "form-select" if field_name == "section" else "form-control"
+            field.widget.attrs["class"] = css_class
         if not self.has_active_sections:
             self.fields["section"].empty_label = "No available sections"
             self.fields["section"].widget.attrs["disabled"] = "disabled"
@@ -172,7 +175,7 @@ class InstructorRegistrationForm(UserCreationForm):
         label="Full Name",
         widget=forms.TextInput(attrs={
             'placeholder': 'e.g. Dr. Jane Smith',
-            'style': 'width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box;'
+            'class': 'form-control',
         })
     )
 
@@ -182,7 +185,7 @@ class InstructorRegistrationForm(UserCreationForm):
         label="Academic Department / Faculty",
         widget=forms.TextInput(attrs={
             'placeholder': 'e.g. Department of Computer Science',
-            'style': 'width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box;'
+            'class': 'form-control',
         })
     )
 
@@ -190,7 +193,7 @@ class InstructorRegistrationForm(UserCreationForm):
         label="University Email",
         widget=forms.EmailInput(attrs={
             'placeholder': 'e.g. jsmith@university.edu',
-            'style': 'width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box;'
+            'class': 'form-control',
         })
     )
 
@@ -202,6 +205,11 @@ class InstructorRegistrationForm(UserCreationForm):
             "email",
             "username",
         )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            field.widget.attrs.setdefault('class', 'form-control')
 
     def clean_email(self):
         email = self.cleaned_data.get("email")
@@ -263,14 +271,14 @@ class QuizForm(forms.ModelForm):
         required=False,
         empty_label="— Unrestricted (All Subjects) —",
         widget=forms.Select(attrs={
-            'style': 'width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box;'
+            'class': 'form-select',
         }),
     )
     sections = forms.ModelMultipleChoiceField(
         queryset=Section.objects.filter(is_active=True).order_by('name', 'academic_year'),
         required=False,
         widget=forms.CheckboxSelectMultiple(attrs={
-            'style': 'margin-right: 6px;'
+            'class': 'form-check-list',
         }),
     )
     passing_percentage = forms.FloatField(
@@ -281,7 +289,7 @@ class QuizForm(forms.ModelForm):
             'max': 100,
             'step': 1,
             'placeholder': '50',
-            'style': 'width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box;'
+            'class': 'form-control',
         })
     )
 
@@ -301,36 +309,36 @@ class QuizForm(forms.ModelForm):
         widgets = {
             'title': forms.TextInput(attrs={
                 'placeholder': 'e.g. Midterm Cryptography Exam',
-                'style': 'width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box;'
+                'class': 'form-control',
             }),
             'description': forms.Textarea(attrs={
                 'rows': 3,
                 'placeholder': 'Provide instructions, syllabus coverage, or rules for this quiz...',
-                'style': 'width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box;'
+                'class': 'form-control',
             }),
             'time_limit_minutes': forms.NumberInput(attrs={
                 'min': 1,
                 'placeholder': '15',
-                'style': 'width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box;'
+                'class': 'form-control',
             }),
             'deadline': forms.DateTimeInput(attrs={
                 'type': 'datetime-local',
-                'style': 'width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box;'
+                'class': 'form-control',
             }),
             'access_pin': forms.TextInput(attrs={
                 'maxlength': 6,
                 'placeholder': '6-character PIN',
-                'style': 'width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; text-transform: uppercase; font-family: monospace; font-size: 16px; letter-spacing: 2px;'
+                'class': 'form-control form-control--pin',
             }),
             'passing_percentage': forms.NumberInput(attrs={
                 'min': 0,
                 'max': 100,
                 'step': 1,
                 'placeholder': '50',
-                'style': 'width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box;'
+                'class': 'form-control',
             }),
             'is_active': forms.CheckboxInput(attrs={
-                'style': 'margin-right: 8px; transform: scale(1.3);'
+                'class': 'form-check-input',
             }),
         }
 
@@ -444,7 +452,7 @@ class PinVerificationForm(forms.Form):
             'maxlength': 6,
             'placeholder': '6-CHARACTER PIN',
             'autofocus': True,
-            'style': 'width: 100%; padding: 12px; border: 2px solid #003366; border-radius: 6px; box-sizing: border-box; text-transform: uppercase; font-family: monospace; font-size: 20px; letter-spacing: 4px; text-align: center;'
+            'class': 'form-control form-control--pin form-control--pin-lg',
         })
     )
 

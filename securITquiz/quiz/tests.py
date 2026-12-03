@@ -453,10 +453,11 @@ class TakeQuizUnitAndIntegrationTests(TestCase):
         # Redirects to results page
         self.assertRedirects(response, reverse('quiz_result', args=[submission.id]))
 
-        # Test results page rendering and DSA verification
+        # Test results page rendering and DSA verification (results withheld by default)
         result_response = self.client.get(reverse('quiz_result', args=[submission.id]))
         self.assertEqual(result_response.status_code, 200)
-        self.assertContains(result_response, '100%')
+        self.assertContains(result_response, 'Release Status: Pending Instructor Approval')
+        self.assertNotContains(result_response, '100.0%')
         self.assertContains(result_response, 'DSA Verified')
         self.assertContains(result_response, 'Version 2')
 
@@ -1787,7 +1788,7 @@ class QuizManagementAndResultsReleaseTests(TestCase):
         # After release
         res_after = self.client.get(reverse('quiz_result', args=[sub.id]))
         self.assertEqual(res_after.status_code, 200)
-        self.assertContains(res_after, '100%')
+        self.assertContains(res_after, '100.0%')
         self.assertContains(res_after, 'Detailed Question Review')
         self.assertContains(res_after, 'PASSED')
 

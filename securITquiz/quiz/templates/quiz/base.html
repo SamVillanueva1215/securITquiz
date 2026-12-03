@@ -1,291 +1,149 @@
+{% load static %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>securITquiz</title>
-
-    <style>
-        body {
-            font-family: Arial, sans-serif;
-            margin: 0;
-            background-color: #f4f7f6;
-            color: #333;
-        }
-
-        .navbar {
-            background-color: #003366;
-            padding: 15px 30px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            color: white;
-            flex-wrap: wrap;
-            gap: 15px;
-        }
-
-        .navbar a {
-            color: white;
-            text-decoration: none;
-            margin-left: 20px;
-            font-weight: bold;
-            transition: color 0.2s ease;
-        }
-
-        .navbar a:hover,
-        .navbar .nav-logout-btn:hover {
-            color: #FFD700;
-        }
-
-        .navbar .nav-logout-btn {
-            background: none;
-            border: none;
-            color: white;
-            font-weight: bold;
-            font-size: inherit;
-            font-family: inherit;
-            cursor: pointer;
-            padding: 0;
-            margin-left: 20px;
-            transition: color 0.2s ease;
-        }
-
-        .logo {
-            font-size: 24px;
-            font-weight: bold;
-            color: #FFD700;
-            letter-spacing: 1px;
-        }
-
-        .container {
-            max-width: 950px;
-            margin: 35px auto;
-            background: white;
-            padding: 30px;
-            border-radius: 8px;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.08);
-        }
-
-        .btn {
-            background-color: #003366;
-            color: white;
-            padding: 10px 18px;
-            border: none;
-            border-radius: 5px;
-            cursor: pointer;
-            text-decoration: none;
-            font-weight: bold;
-            display: inline-block;
-            transition: background-color 0.2s ease, color 0.2s ease;
-        }
-
-        .btn:hover {
-            background-color: #FFD700;
-            color: #003366;
-        }
-
-        .btn-gold {
-            background-color: #FFD700;
-            color: #003366;
-        }
-
-        .btn-gold:hover {
-            background-color: #e6c200;
-            color: #002244;
-        }
-
-        .btn-danger {
-            background-color: #c0392b;
-            color: white;
-        }
-
-        .btn-danger:hover {
-            background-color: #a93226;
-        }
-
-        .btn-secondary {
-            background-color: #7f8c8d;
-            color: white;
-        }
-
-        .btn-secondary:hover {
-            background-color: #636e72;
-        }
-
-        .badge {
-            display: inline-block;
-            padding: 4px 10px;
-            border-radius: 4px;
-            font-size: 12px;
-            font-weight: bold;
-            text-transform: uppercase;
-        }
-
-        .badge-success {
-            background-color: #e8f8f5;
-            color: #27ae60;
-            border: 1px solid #27ae60;
-        }
-
-        .badge-danger {
-            background-color: #fdedec;
-            color: #c0392b;
-            border: 1px solid #c0392b;
-        }
-
-        .badge-warning {
-            background-color: #fef9e7;
-            color: #b7950b;
-            border: 1px solid #f1c40f;
-        }
-
-        .badge-info {
-            background-color: #ebf5fb;
-            color: #2980b9;
-            border: 1px solid #2980b9;
-        }
-
-        table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-top: 15px;
-        }
-
-        th, td {
-            padding: 12px;
-            border: 1px solid #ddd;
-            text-align: left;
-        }
-
-        th {
-            background-color: #003366;
-            color: white;
-        }
-
-        .messages {
-            list-style: none;
-            padding: 0;
-            margin-bottom: 20px;
-        }
-
-        .messages li {
-            padding: 12px 18px;
-            margin-bottom: 10px;
-            border-radius: 4px;
-            font-weight: 500;
-        }
-
-        .messages .success {
-            background-color: #d4edda;
-            color: #155724;
-            border: 1px solid #c3e6cb;
-        }
-
-        .messages .error {
-            background-color: #f8d7da;
-            color: #721c24;
-            border: 1px solid #f5c6cb;
-        }
-
-        .messages .warning {
-            background-color: #fff3cd;
-            color: #856404;
-            border: 1px solid #ffeeba;
-        }
-
-        .messages .info {
-            background-color: #d1ecf1;
-            color: #0c5460;
-            border: 1px solid #bee5eb;
-        }
-
-        @media (max-width: 600px) {
-            .navbar {
-                padding: 15px;
-                flex-direction: column;
-                align-items: flex-start;
-            }
-
-            .navbar a {
-                margin-left: 0;
-                margin-right: 15px;
-                display: inline-block;
-                margin-top: 10px;
-            }
-
-            .container {
-                margin: 20px 12px;
-                padding: 20px;
-            }
-        }
-    </style>
+    <title>{% block title %}securITquiz{% endblock %}</title>
+    <link rel="stylesheet" href="{% static 'quiz/css/securitquiz.css' %}">
 </head>
 
 <body>
+{% with current_url=request.resolver_match.url_name %}
+    <header class="navbar">
+        <nav class="navbar-inner" aria-label="Main navigation">
+            <div class="navbar-brand">
+                <div class="logo">
+                    <a href="{% url 'home' %}">securITquiz</a>
+                </div>
+                <button type="button"
+                        class="nav-toggle"
+                        id="nav-toggle"
+                        aria-controls="primary-nav-menu"
+                        aria-expanded="false"
+                        aria-label="Toggle navigation menu">
+                    <span class="nav-toggle-bar" aria-hidden="true"></span>
+                    <span class="nav-toggle-bar" aria-hidden="true"></span>
+                    <span class="nav-toggle-bar" aria-hidden="true"></span>
+                </button>
+            </div>
 
-    <nav class="navbar">
+            <div class="nav-menu" id="primary-nav-menu">
+                <div class="nav-links">
+                    <a href="{% url 'home' %}"
+                       class="nav-link{% if current_url == 'home' %} is-active{% endif %}"
+                       {% if current_url == 'home' %}aria-current="page"{% endif %}>
+                        Home
+                    </a>
 
-        <div class="logo">
-            <a href="{% url 'home' %}" style="color: #FFD700; text-decoration: none; margin-left: 0;">securITquiz</a>
-        </div>
-
-        <div class="nav-links">
-
-            <a href="{% url 'home' %}">Home</a>
-
-            {% if user.is_authenticated %}
-
-                {% for group in user.groups.all %}
-                    {% if group.name == "Student" %}
-                        <a href="{% url 'student_dashboard' %}">Student Dashboard</a>
-                        <a href="{% url 'student_profile' %}">My Profile</a>
-                    {% elif group.name == "Instructor" %}
-                        <a href="{% url 'instructor_dashboard' %}">Instructor Dashboard</a>
-                        <a href="{% url 'instructor_my_students' %}">My Students</a>
-                    {% elif group.name == "Administrator" %}
-                        <a href="{% url 'admin:index' %}">Admin Console</a>
-                        <a href="{% url 'security_logs' %}">Security Logs</a>
+                    {% if user.is_authenticated %}
+                        {% for group in user.groups.all %}
+                            {% if group.name == "Student" %}
+                                <a href="{% url 'student_dashboard' %}"
+                                   class="nav-link{% if current_url == 'student_dashboard' or current_url == 'verify_quiz_pin' or current_url == 'take_quiz' or current_url == 'quiz_result' %} is-active{% endif %}"
+                                   {% if current_url == 'student_dashboard' %}aria-current="page"{% endif %}>
+                                    Student Dashboard
+                                </a>
+                                <a href="{% url 'student_profile' %}"
+                                   class="nav-link{% if current_url == 'student_profile' %} is-active{% endif %}"
+                                   {% if current_url == 'student_profile' %}aria-current="page"{% endif %}>
+                                    My Profile
+                                </a>
+                            {% elif group.name == "Instructor" %}
+                                <a href="{% url 'instructor_dashboard' %}"
+                                   class="nav-link{% if current_url == 'instructor_dashboard' or current_url == 'create_quiz' or current_url == 'edit_quiz' or current_url == 'instructor_quiz_results' or current_url == 'instructor_submission_detail' %} is-active{% endif %}"
+                                   {% if current_url == 'instructor_dashboard' %}aria-current="page"{% endif %}>
+                                    Instructor Dashboard
+                                </a>
+                                <a href="{% url 'instructor_my_students' %}"
+                                   class="nav-link{% if current_url == 'instructor_my_students' %} is-active{% endif %}"
+                                   {% if current_url == 'instructor_my_students' %}aria-current="page"{% endif %}>
+                                    My Students
+                                </a>
+                            {% elif group.name == "Administrator" %}
+                                <a href="{% url 'admin:index' %}" class="nav-link">
+                                    Admin Console
+                                </a>
+                                <a href="{% url 'security_logs' %}"
+                                   class="nav-link{% if current_url == 'security_logs' %} is-active{% endif %}"
+                                   {% if current_url == 'security_logs' %}aria-current="page"{% endif %}>
+                                    Security Logs
+                                </a>
+                            {% endif %}
+                        {% endfor %}
+                        {% if user.is_superuser %}
+                            {% if not user.groups.all or "Administrator" not in user.groups.values_list %}
+                                <a href="{% url 'admin:index' %}" class="nav-link">
+                                    Admin Console
+                                </a>
+                                <a href="{% url 'security_logs' %}"
+                                   class="nav-link{% if current_url == 'security_logs' %} is-active{% endif %}"
+                                   {% if current_url == 'security_logs' %}aria-current="page"{% endif %}>
+                                    Security Logs
+                                </a>
+                            {% endif %}
+                        {% endif %}
+                    {% else %}
+                        <a href="{% url 'login' %}"
+                           class="nav-link{% if current_url == 'login' or current_url == 'waiting_for_approval' or current_url == 'confirm_device_switch' %} is-active{% endif %}"
+                           {% if current_url == 'login' %}aria-current="page"{% endif %}>
+                            Login
+                        </a>
+                        <a href="{% url 'register' %}"
+                           class="nav-link{% if current_url == 'register' or current_url == 'register_instructor' %} is-active{% endif %}"
+                           {% if current_url == 'register' or current_url == 'register_instructor' %}aria-current="page"{% endif %}>
+                            Register
+                        </a>
                     {% endif %}
-                {% endfor %}
-                {% if user.is_superuser %}
-                    {% if not user.groups.all or "Administrator" not in user.groups.values_list %}
-                        <a href="{% url 'admin:index' %}">Admin Console</a>
-                        <a href="{% url 'security_logs' %}">Security Logs</a>
-                    {% endif %}
+                </div>
+
+                {% if user.is_authenticated %}
+                    <div class="nav-account">
+                        <span class="nav-user" title="Signed in as {{ user.username }}">{{ user.username }}</span>
+                        <form method="POST" action="{% url 'logout' %}" class="nav-logout-form">
+                            {% csrf_token %}
+                            <button type="submit" class="nav-logout-btn">Logout</button>
+                        </form>
+                    </div>
                 {% endif %}
+            </div>
+        </nav>
+    </header>
+{% endwith %}
 
-                <span style="color: #FFD700; font-size: 14px; margin-left: 15px;">
-                    ({{ user.username }})
-                </span>
-
-                <form method="POST" action="{% url 'logout' %}" style="display: inline; margin: 0;">
-                    {% csrf_token %}
-                    <button type="submit" class="nav-logout-btn">Logout</button>
-                </form>
-
-            {% else %}
-
-                <a href="{% url 'login' %}">Login</a>
-                <a href="{% url 'register' %}">Register</a>
-
+    <main class="page-main">
+        <div class="page-container">
+            {% if messages %}
+                <ul class="messages" aria-live="polite">
+                    {% for message in messages %}
+                        <li class="{{ message.tags }}">{{ message }}</li>
+                    {% endfor %}
+                </ul>
             {% endif %}
 
+            {% block content %}{% endblock %}
         </div>
+    </main>
 
-    </nav>
+    <script>
+        (function() {
+            var toggleBtn = document.getElementById('nav-toggle');
+            var navMenu = document.getElementById('primary-nav-menu');
+            if (!toggleBtn || !navMenu) return;
 
-    <div class="container">
-        {% if messages %}
-            <ul class="messages">
-                {% for message in messages %}
-                    <li class="{{ message.tags }}">{{ message }}</li>
-                {% endfor %}
-            </ul>
-        {% endif %}
+            toggleBtn.addEventListener('click', function() {
+                var isOpen = navMenu.classList.toggle('is-open');
+                toggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+            });
 
-        {% block content %}{% endblock %}
-    </div>
-
-
+            document.addEventListener('keydown', function(event) {
+                if (event.key === 'Escape' && navMenu.classList.contains('is-open')) {
+                    navMenu.classList.remove('is-open');
+                    toggleBtn.setAttribute('aria-expanded', 'false');
+                    toggleBtn.focus();
+                }
+            });
+        })();
+    </script>
 </body>
 </html>
