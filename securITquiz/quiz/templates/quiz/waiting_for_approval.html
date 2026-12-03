@@ -1,56 +1,57 @@
 {% extends 'quiz/base.html' %}
 
 {% block content %}
-<div style="max-width: 550px; margin: 30px auto; text-align: center; padding: 20px 0;">
+<div class="page-container--status">
+    <section class="status-card status-card--navy" aria-labelledby="waiting-approval-title">
+        <div class="status-card__eyebrow">
+            <span class="badge badge-info">Pending Device Authorization</span>
+        </div>
 
-    <div style="font-size: 55px; margin-bottom: 15px; animation: pulse 2s infinite;">🔐</div>
+        <h1 id="waiting-approval-title" class="status-card__title">Waiting for Approval</h1>
 
-    <h2 style="color: #003366; margin-bottom: 10px;">Waiting for Approval</h2>
-
-    <p style="font-size: 16px; color: #555; line-height: 1.6; margin-bottom: 25px;">
-        This account (<strong>{{ account_username }}</strong>) is currently active on another device.
-        An authorization notification has been sent to that active session.
-    </p>
-
-    <div style="background-color: #fff9e6; border-left: 4px solid #f1c40f; padding: 18px; text-align: left; margin-bottom: 25px; border-radius: 4px;">
-        <h4 style="margin: 0 0 8px 0; color: #b7950b;">Two-Device Mutual Authorization</h4>
-        <p style="margin: 0 0 10px 0; font-size: 14px; color: #666;">
-            Please open your other active device/browser and click <strong>Approve</strong> to transfer active session authority to this device.
+        <p class="status-card__lead">
+            This account (<strong>{{ account_username }}</strong>) is currently active on another device.
+            An authorization notification has been sent to that active session.
         </p>
-        <ul style="margin: 0 0 0 20px; padding: 0; font-size: 13px; color: #666;">
-            <li>Active Session IP: <code>{{ existing_ip }}</code></li>
-            <li>Authorization Window: <strong>1 minute (60 seconds)</strong></li>
-        </ul>
-    </div>
 
-    <!-- Countdown Timer -->
-    <div style="margin-bottom: 25px;">
-        <div style="font-size: 14px; color: #888; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 5px;">Time Remaining</div>
-        <div id="countdown-display" style="font-size: 38px; font-weight: bold; font-family: monospace; color: #003366;">
-            01:00
+        <div class="policy-panel">
+            <h2 class="policy-panel__title">Two-Device Mutual Authorization</h2>
+            <p class="policy-panel__text">
+                Please open your other active device or browser and click <strong>Approve</strong>
+                to transfer active session authority to this device.
+            </p>
+            <ul class="policy-panel__list">
+                <li>Active Session IP: <code>{{ existing_ip }}</code></li>
+                <li>Authorization Window: <strong>1 minute (60 seconds)</strong></li>
+            </ul>
         </div>
-        <div id="status-spinner" style="margin-top: 10px; font-size: 14px; color: #2980b9;">
-            <span style="display: inline-block; animation: spin 1s linear infinite;">⏳</span> Waiting for response from active device...
+
+        <!-- Countdown Timer -->
+        <div class="countdown-panel">
+            <div class="countdown-panel__label">Time Remaining</div>
+            <div id="countdown-display" class="countdown-display">
+                01:00
+            </div>
+            <div id="status-spinner" class="status-waiting">
+                <span class="status-loader" aria-hidden="true"></span>
+                <span>Waiting for response from active device...</span>
+            </div>
         </div>
-    </div>
 
-    <!-- Status Message Box (dynamically updated) -->
-    <div id="status-message" style="display: none; padding: 14px; border-radius: 4px; margin-bottom: 20px; font-weight: bold;"></div>
+        <!-- Status Message Box (dynamically updated) -->
+        <div id="status-message" class="alert status-message" role="status" aria-live="polite"></div>
 
-    <!-- Cancel Button -->
-    <form method="POST" action="{% url 'cancel_authorization_request' %}">
-        {% csrf_token %}
-        <button type="submit" class="btn btn-secondary" style="padding: 10px 24px; font-size: 14px;">
-            ✕ Cancel Login Attempt
-        </button>
-    </form>
-
+        <!-- Cancel Button -->
+        <div class="status-actions">
+            <form method="POST" action="{% url 'cancel_authorization_request' %}">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-secondary btn-lg">
+                    Cancel Login Attempt
+                </button>
+            </form>
+        </div>
+    </section>
 </div>
-
-<style>
-    @keyframes spin { 100% { transform: rotate(360deg); } }
-    @keyframes pulse { 0% { transform: scale(1); } 50% { transform: scale(1.08); } 100% { transform: scale(1); } }
-</style>
 
 <script>
     (function() {
@@ -66,7 +67,7 @@
             const secs = remainingSeconds % 60;
             countdownEl.textContent = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
             if (remainingSeconds <= 10) {
-                countdownEl.style.color = '#c0392b';
+                countdownEl.classList.add('is-urgent');
             }
         }
 
@@ -80,11 +81,9 @@
                     clearInterval(pollInterval);
                     clearInterval(timerInterval);
                     statusSpinner.style.display = 'none';
+                    statusMsg.className = 'alert alert-success status-message';
                     statusMsg.style.display = 'block';
-                    statusMsg.style.backgroundColor = '#d4edda';
-                    statusMsg.style.color = '#155724';
-                    statusMsg.style.border = '1px solid #c3e6cb';
-                    statusMsg.textContent = '✓ Login Approved! Redirecting to your dashboard...';
+                    statusMsg.textContent = 'Login Approved. Redirecting to your dashboard...';
                     setTimeout(() => {
                         window.location.href = data.redirect_url || '/';
                     }, 1200);
@@ -92,10 +91,8 @@
                     clearInterval(pollInterval);
                     clearInterval(timerInterval);
                     statusSpinner.style.display = 'none';
+                    statusMsg.className = 'alert alert-danger status-message';
                     statusMsg.style.display = 'block';
-                    statusMsg.style.backgroundColor = '#f8d7da';
-                    statusMsg.style.color = '#721c24';
-                    statusMsg.style.border = '1px solid #f5c6cb';
                     statusMsg.textContent = data.message || 'Login request was denied by the active device.';
                     setTimeout(() => {
                         window.location.href = "{% url 'login' %}";
@@ -104,10 +101,8 @@
                     clearInterval(pollInterval);
                     clearInterval(timerInterval);
                     statusSpinner.style.display = 'none';
+                    statusMsg.className = 'alert alert-warning status-message';
                     statusMsg.style.display = 'block';
-                    statusMsg.style.backgroundColor = '#fef9e7';
-                    statusMsg.style.color = '#856404';
-                    statusMsg.style.border = '1px solid #ffeeba';
                     statusMsg.textContent = data.message || 'Authorization timed out after 1 minute.';
                     setTimeout(() => {
                         window.location.href = "{% url 'login' %}";

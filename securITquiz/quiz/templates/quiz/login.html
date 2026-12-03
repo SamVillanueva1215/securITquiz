@@ -1,67 +1,51 @@
-
 {% extends 'quiz/base.html' %}
 
 {% block content %}
-
-<div style="max-width: 500px; margin: auto;">
-
-    <h2 style="text-align: center; color: #003366;">
-        Welcome Back!
-    </h2>
-
-    <p style="text-align: center; color: #666;">
-        Log in to your securITquiz account.
-    </p>
-
-    {% if form.non_field_errors %}
-        {% for error in form.non_field_errors %}
-            <p style="padding: 12px; background-color: #f8d7da;
-                      color: #721c24; border-radius: 5px;">
-                {{ error }}
+<div class="page-container--auth">
+    <section class="auth-card" aria-labelledby="login-title">
+        <div class="auth-card__header">
+            <span class="auth-card__eyebrow">Account Sign In</span>
+            <h1 id="login-title" class="auth-card__title">Welcome Back</h1>
+            <p class="auth-card__subtitle">
+                Log in to your securITquiz account using your username or university email.
             </p>
-        {% endfor %}
-    {% endif %}
+        </div>
 
-    <form method="POST">
-        {% csrf_token %}
-        {% if next %}
-            <input type="hidden" name="next" value="{{ next }}">
+        {% if form.non_field_errors %}
+            {% for error in form.non_field_errors %}
+                <div class="alert alert-danger auth-card__alert" role="alert">
+                    {{ error }}
+                </div>
+            {% endfor %}
         {% endif %}
 
-        {% for field in form %}
-            <div style="margin-bottom: 20px;">
+        <form method="POST">
+            {% csrf_token %}
+            {% if next %}
+                <input type="hidden" name="next" value="{{ next }}">
+            {% endif %}
 
-                <label for="{{ field.id_for_label }}"
-                       style="display: block; font-weight: bold;
-                              margin-bottom: 8px;">
-                    {{ field.label }}
-                </label>
+            {% for field in form %}
+                <div class="form-group">
+                    <label for="{{ field.id_for_label }}" class="form-label">
+                        {{ field.label }}
+                    </label>
+                    {{ field }}
+                    {% for error in field.errors %}
+                        <p class="form-error">{{ error }}</p>
+                    {% endfor %}
+                </div>
+            {% endfor %}
 
-                {{ field }}
+            <button type="submit" class="btn btn-primary btn-lg btn-block auth-card__submit">
+                Log In
+            </button>
+        </form>
 
-                {% for error in field.errors %}
-                    <p style="color: red; font-size: 13px;">
-                        {{ error }}
-                    </p>
-                {% endfor %}
-
-            </div>
-        {% endfor %}
-
-        <button type="submit" class="btn"
-                style="width: 100%; margin-top: 10px;">
-            Log In
-        </button>
-
-    </form>
-
-    <p style="text-align: center; margin-top: 20px;">
-        Don't have a student account?
-        <a href="{% url 'register' %}" style="color: #003366;">
-            Register here
-        </a>
-    </p>
-
+        <div class="auth-card__footer">
+            Don't have a student account?
+            <a href="{% url 'register' %}">Register here</a>
+        </div>
+    </section>
 </div>
-
 {% endblock %}

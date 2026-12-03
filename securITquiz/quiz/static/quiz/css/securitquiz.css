@@ -642,7 +642,6 @@ code {
 
 .form-control,
 .form-select {
-    display: block;
     width: 100%;
     padding: 10px 12px;
     font-family: inherit;
@@ -653,6 +652,25 @@ code {
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-md);
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.form-control {
+    display: block;
+}
+
+.form-select {
+    appearance: none;
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    padding-right: 36px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8' fill='none'%3E%3Cpath d='M1 1.5L6 6.5L11 1.5' stroke='%23475569' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 12px center;
+    background-size: 12px 8px;
+}
+
+.form-select::picker-icon {
+    display: none;
 }
 
 .form-control::placeholder {
@@ -1059,6 +1077,299 @@ tbody tr:last-child td {
 }
 
 /* ==========================================================================
+   Authentication, Access Control & Device Security (Stage 2)
+   ========================================================================== */
+
+.page-container--auth-wide {
+    max-width: 540px;
+    margin: 0 auto;
+}
+
+.page-container--status {
+    max-width: 600px;
+    margin: 0 auto;
+}
+
+.auth-card {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-top: 4px solid var(--brand-navy);
+    border-radius: var(--radius-lg);
+    padding: var(--space-8);
+    box-shadow: var(--shadow-sm);
+}
+
+.auth-card__header {
+    text-align: center;
+    margin-bottom: var(--space-6);
+}
+
+.auth-card__eyebrow {
+    display: inline-block;
+    padding: 3px 10px;
+    margin-bottom: var(--space-2);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--brand-navy);
+    background-color: var(--brand-gold-tint);
+    border: 1px solid var(--brand-gold);
+    border-radius: var(--radius-sm);
+}
+
+.auth-card__title {
+    margin: 0 0 var(--space-2) 0;
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: var(--brand-navy);
+}
+
+.auth-card__subtitle {
+    margin: 0;
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+    line-height: 1.55;
+}
+
+.auth-card__alert {
+    margin-bottom: var(--space-5);
+}
+
+.auth-card__submit {
+    margin-top: var(--space-2);
+}
+
+.auth-card__footer {
+    margin-top: var(--space-6);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--border-color);
+    text-align: center;
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+}
+
+.auth-card__footer a {
+    font-weight: 600;
+    color: var(--brand-navy);
+}
+
+/* Status Cards (403, Device Conflict, Waiting for Approval) */
+
+.status-card {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-top: 4px solid var(--brand-navy);
+    border-radius: var(--radius-lg);
+    padding: var(--space-8);
+    box-shadow: var(--shadow-sm);
+    text-align: center;
+}
+
+.status-card--danger {
+    border-top-color: var(--status-danger-solid);
+}
+
+.status-card--warning {
+    border-top-color: var(--brand-gold);
+}
+
+.status-card--navy {
+    border-top-color: var(--brand-navy);
+}
+
+.status-card__eyebrow {
+    margin-bottom: var(--space-3);
+}
+
+.status-card__title {
+    margin: 0 0 var(--space-3) 0;
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: var(--brand-navy);
+}
+
+.status-card--danger .status-card__title {
+    color: var(--status-danger);
+}
+
+.status-card__lead {
+    margin: 0 0 var(--space-5) 0;
+    font-size: 0.95rem;
+    color: var(--text-secondary);
+    line-height: 1.6;
+}
+
+.status-card__alert {
+    text-align: left;
+    margin-bottom: var(--space-5);
+}
+
+.status-card__prompt {
+    margin: 0 0 var(--space-5) 0;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--brand-navy);
+}
+
+.status-actions {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    margin-top: var(--space-5);
+}
+
+.status-actions form {
+    margin: 0;
+}
+
+/* Role Summary Box (403) */
+
+.role-summary {
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-color);
+    border-left: 4px solid var(--brand-gold);
+    border-radius: var(--radius-md);
+    padding: var(--space-4) var(--space-5);
+    margin-bottom: var(--space-5);
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.role-summary__row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: 0.875rem;
+}
+
+.role-summary__label {
+    font-weight: 600;
+    color: var(--brand-navy);
+    min-width: 155px;
+}
+
+.role-summary__badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.badge-navy {
+    background-color: var(--brand-navy);
+    color: #FFFFFF;
+    border: 1px solid var(--brand-navy);
+}
+
+/* Policy Panel (Device Conflict & Waiting for Approval) */
+
+.policy-panel {
+    background-color: var(--status-warning-bg);
+    border: 1px solid var(--status-warning-border);
+    border-left: 4px solid var(--brand-gold);
+    border-radius: var(--radius-md);
+    padding: var(--space-4) var(--space-5);
+    margin-bottom: var(--space-5);
+    text-align: left;
+}
+
+.policy-panel__title {
+    margin: 0 0 6px 0;
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: var(--status-warning);
+}
+
+.policy-panel__text {
+    margin: 0;
+    font-size: 0.875rem;
+    color: var(--text-primary);
+    line-height: 1.55;
+}
+
+.policy-panel__list {
+    margin: var(--space-3) 0 0 0;
+    padding-left: 18px;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+/* Countdown & Waiting Indicator */
+
+.countdown-panel {
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    padding: var(--space-5);
+    margin-bottom: var(--space-5);
+}
+
+.countdown-panel__label {
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    margin-bottom: 6px;
+}
+
+.countdown-display {
+    font-family: var(--font-mono);
+    font-size: 2.25rem;
+    font-weight: 700;
+    line-height: 1.15;
+    color: var(--brand-navy);
+    letter-spacing: 0.04em;
+}
+
+.countdown-display.is-urgent {
+    color: var(--status-danger-solid);
+}
+
+.status-waiting {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin-top: var(--space-3);
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--brand-navy);
+}
+
+.status-loader {
+    display: inline-block;
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    border: 2px solid var(--border-strong);
+    border-top-color: var(--brand-navy);
+    border-radius: 50%;
+    animation: sq-spin 0.9s linear infinite;
+}
+
+@keyframes sq-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.status-message {
+    display: none;
+    margin-bottom: var(--space-5);
+    text-align: center;
+    font-weight: 600;
+}
+
+/* ==========================================================================
    Responsive Breakpoints
    ========================================================================== */
 
@@ -1121,7 +1432,9 @@ tbody tr:last-child td {
         justify-content: space-between;
     }
 
-    .hero-card {
+    .hero-card,
+    .auth-card,
+    .status-card {
         padding: var(--space-6);
     }
 
@@ -1145,12 +1458,38 @@ tbody tr:last-child td {
     }
 
     .card,
-    .hero-card {
+    .hero-card,
+    .auth-card,
+    .status-card {
         padding: var(--space-5);
     }
 
     .hero-logo {
         height: 64px;
+    }
+
+    .segmented-tabs__item {
+        padding: 10px 8px;
+        font-size: 0.8125rem;
+        text-align: center;
+    }
+
+    .role-summary__label {
+        min-width: 0;
+    }
+
+    .status-actions {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .status-actions form,
+    .status-actions .btn {
+        width: 100%;
+    }
+
+    .countdown-display {
+        font-size: 1.875rem;
     }
 
     th,
