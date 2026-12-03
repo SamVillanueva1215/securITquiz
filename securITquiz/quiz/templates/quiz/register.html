@@ -18,6 +18,12 @@
         Create your securITquiz student account.
     </p>
 
+    {% if not has_active_sections %}
+        <div style="background-color: #fff3cd; border: 1px solid #ffeeba; border-radius: 6px; padding: 12px; margin-bottom: 20px; font-size: 13px; color: #856404;">
+            <strong>Registration Temporarily Unavailable:</strong> Student registration is temporarily unavailable because there are no available sections. Please contact an administrator.
+        </div>
+    {% endif %}
+
     <form method="POST">
         {% csrf_token %}
 
@@ -48,7 +54,8 @@
         {% endif %}
 
         <button type="submit" class="btn"
-                style="width: 100%; margin-top: 10px;">
+                style="width: 100%; margin-top: 10px;{% if not has_active_sections %} opacity: 0.6; cursor: not-allowed;{% endif %}"
+                {% if not has_active_sections %}disabled{% endif %}>
             Create Student Account
         </button>
 

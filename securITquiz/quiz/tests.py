@@ -5,8 +5,8 @@ from django.contrib.auth.models import User, Group
 from django.utils import timezone
 from django.urls import reverse
 
-from quiz.models import StudentProfile, InstructorProfile, Quiz, Question, QuizSubmission
-from quiz.forms import QuizForm, validate_questions_data, generate_secure_pin
+from quiz.models import Section, StudentProfile, InstructorProfile, Quiz, Question, QuizSubmission
+from quiz.forms import StudentRegistrationForm, QuizForm, validate_questions_data, generate_secure_pin
 from quiz.crypto import generate_dsa_signature, verify_dsa_signature
 
 
@@ -2343,10 +2343,12 @@ class InstructorRegistrationUnitAndIntegrationTests(TestCase):
         self.assertContains(res2, 'Public Administrator registration is strictly prohibited.', status_code=403)
 
     def test_existing_student_registration_preserved(self):
+        section = Section.objects.create(name='BSIT-3A', academic_year='2025-2026', is_active=True)
         res = self.client.post(reverse('register'), {
             'full_name': 'Grace Hopper',
             'student_id': 'STU99001',
             'email': 'hopper@navy.mil',
+            'section': section.id,
             'username': 'grace_hopper',
             'password1': 'CobolCompiler1959!',
             'password2': 'CobolCompiler1959!',
@@ -2355,6 +2357,7 @@ class InstructorRegistrationUnitAndIntegrationTests(TestCase):
         user = User.objects.get(username='grace_hopper')
         self.assertTrue(user.groups.filter(name='Student').exists())
         self.assertEqual(user.student_profile.student_id, 'STU99001')
+        self.assertEqual(user.student_profile.section, section)
 
 
 class InstructorApprovalFoundationTests(TestCase):
@@ -2821,12 +2824,14 @@ class Phase2CRegistrationSecurityTests(TestCase):
             password='V3ryStr0ng!Pass2026'
         )
         self.existing_student.groups.add(self.student_group)
+        self.active_section = Section.objects.create(name='BSIT-2C', academic_year='2025-2026', is_active=True)
 
     def test_student_registration_assigns_only_student_role(self):
         res = self.client.post(reverse('register'), {
             'full_name': 'Alice Student',
             'student_id': 'STU-2C-01',
             'email': 'alice2c@uni.edu',
+            'section': self.active_section.id,
             'username': 'alice_2c',
             'password1': 'V3ryStr0ng!Pass2026',
             'password2': 'V3ryStr0ng!Pass2026',
@@ -2834,6 +2839,7 @@ class Phase2CRegistrationSecurityTests(TestCase):
         self.assertRedirects(res, reverse('login'))
         user = User.objects.get(username='alice_2c')
         self.assertEqual(list(user.groups.values_list('name', flat=True)), ['Student'])
+        self.assertEqual(user.student_profile.section, self.active_section)
         self.assertFalse(user.is_staff)
         self.assertFalse(user.is_superuser)
         self.assertTrue(user.is_active)
@@ -2921,6 +2927,7 @@ class Phase2CRegistrationSecurityTests(TestCase):
             'full_name': 'Dup Username',
             'student_id': 'STU-DUP1',
             'email': 'unique_email@uni.edu',
+            'section': self.active_section.id,
             'username': 'existing_stu',
             'password1': 'V3ryStr0ng!Pass2026',
             'password2': 'V3ryStr0ng!Pass2026',
@@ -2933,6 +2940,7 @@ class Phase2CRegistrationSecurityTests(TestCase):
             'full_name': 'Dup Email',
             'student_id': 'STU-DUP2',
             'email': 'EXISTING_STU@uni.edu',
+            'section': self.active_section.id,
             'username': 'brand_new_stu',
             'password1': 'V3ryStr0ng!Pass2026',
             'password2': 'V3ryStr0ng!Pass2026',
@@ -5248,5 +5256,259 @@ class StepDExaminationPinAndTimerVerificationTests(TestCase):
         self.assertEqual(attempt.current_question_index, 2)
 
 
+class StudentRegistrationSectionDropdownTests(TestCase):
+    """
+    Focused tests for the student registration section dropdown and automatic
+    StudentProfile.section assignment, including backend validation and edge cases.
+    """
 
+    def setUp(self):
+        self.client = Client()
+        self.section_a = Section.objects.create(
+            name='BSIT-WMD3A',
+            academic_year='',
+            is_active=True,
+        )
+        self.section_b = Section.objects.create(
+            name='BSIT-WMD3B',
+            academic_year='2025-2026',
+            is_active=True,
+        )
+        self.inactive_section = Section.objects.create(
+            name='BSIT-WMD3-INACTIVE',
+            academic_year='2024-2025',
+            is_active=False,
+        )
 
+    def _valid_payload(self, **overrides):
+        data = {
+            'full_name': 'Juan Dela Cruz',
+            'student_id': '2025-00123',
+            'email': 'juan.delacruz@university.edu',
+            'section': self.section_a.id,
+            'username': 'juan_delacruz',
+            'password1': 'Str0ngPass!2026',
+            'password2': 'Str0ngPass!2026',
+        }
+        data.update(overrides)
+        return data
+
+    def test_registration_page_displays_section_dropdown_with_only_active_sections(self):
+        res = self.client.get(reverse('register'))
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, '<select name="section"')
+        self.assertContains(res, 'Section')
+        self.assertContains(res, 'Select your section')
+        self.assertContains(res, 'BSIT-WMD3A')
+        self.assertContains(res, 'BSIT-WMD3B (2025-2026)')
+        self.assertNotContains(res, 'BSIT-WMD3-INACTIVE')
+
+        # Dynamically reflects newly created active sections without restart/hardcoding
+        new_section = Section.objects.create(name='BSIT-WMD3C', is_active=True)
+        res2 = self.client.get(reverse('register'))
+        self.assertContains(res2, new_section.name)
+
+    def test_valid_section_selection_registers_student_and_saves_profile_section(self):
+        res = self.client.post(reverse('register'), self._valid_payload(section=self.section_b.id))
+        self.assertRedirects(res, reverse('login'))
+
+        user = User.objects.get(username='juan_delacruz')
+        self.assertTrue(user.groups.filter(name='Student').exists())
+        self.assertFalse(user.is_staff)
+        self.assertFalse(user.is_superuser)
+
+        profile = StudentProfile.objects.get(user=user)
+        self.assertEqual(profile.full_name, 'Juan Dela Cruz')
+        self.assertEqual(profile.student_id, '2025-00123')
+        self.assertEqual(profile.section, self.section_b)
+        self.assertTrue(self.section_b.students.filter(pk=profile.pk).exists())
+
+        # Verify section appears on Student Profile page after login
+        self.client.force_login(user)
+        profile_res = self.client.get(reverse('student_profile'))
+        self.assertEqual(profile_res.status_code, 200)
+        self.assertContains(profile_res, str(self.section_b))
+
+    def test_missing_or_blank_section_rejected(self):
+        # Blank section value
+        res_blank = self.client.post(reverse('register'), self._valid_payload(section=''))
+        self.assertEqual(res_blank.status_code, 200)
+        self.assertIn('section', res_blank.context['form'].errors)
+        self.assertFalse(User.objects.filter(username='juan_delacruz').exists())
+        self.assertFalse(StudentProfile.objects.filter(student_id='2025-00123').exists())
+
+        # Section key omitted completely from POST
+        payload = self._valid_payload()
+        payload.pop('section')
+        res_missing = self.client.post(reverse('register'), payload)
+        self.assertEqual(res_missing.status_code, 200)
+        self.assertIn('section', res_missing.context['form'].errors)
+        self.assertFalse(User.objects.filter(username='juan_delacruz').exists())
+        self.assertFalse(StudentProfile.objects.filter(student_id='2025-00123').exists())
+
+    def test_invalid_or_nonexistent_section_ids_rejected(self):
+        for bad_section in (999999, -1, 'not-an-id'):
+            uname = f'bad_sec_{bad_section}'
+            res = self.client.post(
+                reverse('register'),
+                self._valid_payload(
+                    section=bad_section,
+                    username=uname,
+                    email=f'{uname}@university.edu',
+                    student_id=f'STU-{bad_section}',
+                ),
+            )
+            self.assertEqual(res.status_code, 200)
+            self.assertIn('section', res.context['form'].errors)
+            self.assertFalse(User.objects.filter(username=uname).exists())
+            self.assertFalse(StudentProfile.objects.filter(student_id=f'STU-{bad_section}').exists())
+
+    def test_inactive_section_cannot_be_submitted_manually(self):
+        res = self.client.post(
+            reverse('register'),
+            self._valid_payload(section=self.inactive_section.id),
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertIn('section', res.context['form'].errors)
+        self.assertFalse(User.objects.filter(username='juan_delacruz').exists())
+        self.assertFalse(StudentProfile.objects.filter(student_id='2025-00123').exists())
+
+    def test_section_deactivated_before_submission_is_rejected(self):
+        # User loads registration page while section_a is active
+        res_get = self.client.get(reverse('register'))
+        self.assertEqual(res_get.status_code, 200)
+        self.assertContains(res_get, 'BSIT-WMD3A')
+
+        # Admin deactivates section_a before the student submits
+        self.section_a.is_active = False
+        self.section_a.save(update_fields=['is_active'])
+
+        res_post = self.client.post(
+            reverse('register'),
+            self._valid_payload(section=self.section_a.id),
+        )
+        self.assertEqual(res_post.status_code, 200)
+        self.assertIn('section', res_post.context['form'].errors)
+        self.assertNotContains(res_post, 'BSIT-WMD3A')
+        self.assertFalse(User.objects.filter(username='juan_delacruz').exists())
+        self.assertFalse(StudentProfile.objects.filter(student_id='2025-00123').exists())
+
+    def test_section_deactivated_between_validation_and_save_creates_no_records(self):
+        from django.core.exceptions import ValidationError
+
+        form = StudentRegistrationForm(data=self._valid_payload(section=self.section_a.id))
+        self.assertTrue(form.is_valid())
+
+        # Simulate concurrent deactivation right before save()
+        self.section_a.is_active = False
+        self.section_a.save(update_fields=['is_active'])
+
+        with self.assertRaises(ValidationError):
+            form.save()
+
+        self.assertFalse(User.objects.filter(username='juan_delacruz').exists())
+        self.assertFalse(StudentProfile.objects.filter(student_id='2025-00123').exists())
+
+    def test_no_active_sections_shows_unavailability_message_and_blocks_registration(self):
+        Section.objects.filter(is_active=True).update(is_active=False)
+
+        res_get = self.client.get(reverse('register'))
+        self.assertEqual(res_get.status_code, 200)
+        self.assertContains(res_get, 'temporarily unavailable')
+        self.assertContains(res_get, 'no available sections')
+        self.assertFalse(res_get.context['has_active_sections'])
+
+        # Manual POST with blank section is rejected
+        res_post_blank = self.client.post(reverse('register'), self._valid_payload(section=''))
+        self.assertEqual(res_post_blank.status_code, 200)
+        self.assertContains(res_post_blank, 'no available sections')
+        self.assertFalse(User.objects.filter(username='juan_delacruz').exists())
+        self.assertFalse(StudentProfile.objects.filter(student_id='2025-00123').exists())
+
+        # Manual POST attempting to submit an inactive section ID is also rejected
+        res_post_inactive = self.client.post(
+            reverse('register'),
+            self._valid_payload(section=self.inactive_section.id),
+        )
+        self.assertEqual(res_post_inactive.status_code, 200)
+        self.assertContains(res_post_inactive, 'no available sections')
+        self.assertFalse(User.objects.filter(username='juan_delacruz').exists())
+        self.assertFalse(StudentProfile.objects.filter(student_id='2025-00123').exists())
+
+    def test_other_validation_errors_do_not_create_incomplete_records(self):
+        # Mismatched passwords
+        res_pw = self.client.post(
+            reverse('register'),
+            self._valid_payload(password2='DifferentPass!2026'),
+        )
+        self.assertEqual(res_pw.status_code, 200)
+        self.assertIn('password2', res_pw.context['form'].errors)
+        self.assertFalse(User.objects.filter(username='juan_delacruz').exists())
+        self.assertFalse(StudentProfile.objects.filter(student_id='2025-00123').exists())
+
+        # Register first student validly, then attempt duplicate student_id
+        ok_res = self.client.post(reverse('register'), self._valid_payload())
+        self.assertRedirects(ok_res, reverse('login'))
+
+        dup_res = self.client.post(
+            reverse('register'),
+            self._valid_payload(
+                username='second_student',
+                email='second@university.edu',
+                student_id='2025-00123',
+                section=self.section_b.id,
+            ),
+        )
+        self.assertEqual(dup_res.status_code, 200)
+        self.assertIn('student_id', dup_res.context['form'].errors)
+        self.assertFalse(User.objects.filter(username='second_student').exists())
+        self.assertEqual(StudentProfile.objects.filter(student_id='2025-00123').count(), 1)
+        self.assertEqual(
+            StudentProfile.objects.get(student_id='2025-00123').section,
+            self.section_a,
+        )
+
+    def test_manipulated_request_with_role_override_still_blocked_with_valid_section(self):
+        res = self.client.post(
+            reverse('register'),
+            self._valid_payload(role='Administrator'),
+        )
+        self.assertEqual(res.status_code, 403)
+        self.assertFalse(User.objects.filter(username='juan_delacruz').exists())
+        self.assertFalse(StudentProfile.objects.filter(student_id='2025-00123').exists())
+
+    def test_register_view_handles_section_deactivated_before_form_save(self):
+        from unittest.mock import patch
+
+        original_save = StudentRegistrationForm.save
+
+        def deactivate_then_save(form_self, commit=True):
+            # Simulate the selected section becoming inactive immediately before save()
+            Section.objects.filter(pk=self.section_a.pk).update(is_active=False)
+            return original_save(form_self, commit=commit)
+
+        with patch.object(
+            StudentRegistrationForm,
+            'save',
+            autospec=True,
+            side_effect=deactivate_then_save,
+        ):
+            res = self.client.post(
+                reverse('register'),
+                self._valid_payload(section=self.section_a.id),
+            )
+
+        self.assertEqual(res.status_code, 200)
+        self.assertTemplateUsed(res, 'quiz/register.html')
+        self.assertIn('section', res.context['form'].errors)
+        self.assertContains(res, 'no longer available')
+        self.assertNotContains(res, 'BSIT-WMD3A')
+        self.assertNotContains(res, 'BSIT-WMD3-INACTIVE')
+        self.assertContains(res, 'BSIT-WMD3B (2025-2026)')
+        self.assertEqual(
+            list(res.context['form'].fields['section'].queryset),
+            [self.section_b],
+        )
+        self.assertTrue(res.context['has_active_sections'])
+        self.assertFalse(User.objects.filter(username='juan_delacruz').exists())
+        self.assertFalse(StudentProfile.objects.filter(student_id='2025-00123').exists())
