@@ -1,225 +1,196 @@
 {% extends 'quiz/base.html' %}
 
 {% block content %}
-<div style="max-width: 950px; margin: 0 auto;">
+<div class="page-header">
+    <div>
+        <h1 class="page-header__title">My Students</h1>
+        <p class="page-header__subtitle">
+            Student directory grouped by assigned subject and section for
+            <strong>{{ instructor_profile.full_name|default:user.username }}</strong>{% if instructor_profile.department %} ({{ instructor_profile.department }}){% endif %}.
+        </p>
+    </div>
+    <div class="page-header__actions">
+        <a href="{% url 'export_instructor_students' %}{% if export_query_string %}?{{ export_query_string }}{% endif %}"
+           class="btn btn-success">
+            Export Class List (CSV)
+        </a>
+        <a href="{% url 'instructor_dashboard' %}" class="btn btn-secondary">
+            Back to Dashboard
+        </a>
+    </div>
+</div>
 
-    <!-- Header & Primary Actions -->
-    <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 15px; margin-bottom: 22px; border-bottom: 2px solid #FFD700; padding-bottom: 14px;">
-        <div>
-            <h2 style="color: #003366; margin: 0 0 6px 0;">My Students</h2>
-            <div style="font-size: 13px; color: #555;">
-                Instructor: <strong>{{ instructor_profile.full_name|default:user.username }}</strong>
-                {% if instructor_profile.department %}
-                    &bull; {{ instructor_profile.department }}
+<!-- Summary Metrics -->
+<section class="metric-grid" aria-label="Directory summary metrics">
+    <div class="metric-tile">
+        <div class="metric-tile__label">Assigned Subjects</div>
+        <div class="metric-tile__value">{{ total_assigned_subjects }}</div>
+    </div>
+    <div class="metric-tile">
+        <div class="metric-tile__label">Distinct Students Shown</div>
+        <div class="metric-tile__value">{{ total_distinct_students }}</div>
+    </div>
+    <div class="metric-tile">
+        <div class="metric-tile__label">Subject Enrollments Shown</div>
+        <div class="metric-tile__value">{{ total_enrollments_shown }}</div>
+    </div>
+</section>
+
+{% if not assigned_subjects %}
+    <section class="empty-state">
+        <h2>No Assigned Subjects Yet</h2>
+        <p style="margin-bottom: 0;">
+            You do not currently have any active subjects assigned to your instructor profile.
+            Once an administrator assigns subjects to you, enrolled students will appear here automatically.
+        </p>
+    </section>
+{% else %}
+    <!-- Search & Filter Bar -->
+    <form method="GET" action="{% url 'instructor_my_students' %}" class="filter-bar" aria-label="Filter students">
+        <div class="filter-grid">
+            <div>
+                <label for="id_q" class="form-label">Search Student</label>
+                <input type="text"
+                       id="id_q"
+                       name="q"
+                       value="{{ search_query }}"
+                       placeholder="Student name or Student ID..."
+                       class="form-control">
+            </div>
+
+            <div>
+                <label for="id_subject" class="form-label">Subject</label>
+                <select id="id_subject" name="subject" class="form-select">
+                    <option value="">All Assigned Subjects</option>
+                    {% for subj in assigned_subjects %}
+                        <option value="{{ subj.id }}" {% if selected_subject_id == subj.id|stringformat:"s" %}selected{% endif %}>
+                            {{ subj.code }} - {{ subj.name }}
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div>
+                <label for="id_section" class="form-label">Section</label>
+                <select id="id_section" name="section" class="form-select">
+                    <option value="">All Sections</option>
+                    {% for sec in available_sections %}
+                        <option value="{{ sec.id }}" {% if selected_section_value == sec.id|stringformat:"s" %}selected{% endif %}>
+                            {{ sec.name }}{% if sec.academic_year %} - {{ sec.academic_year }}{% endif %}{% if not sec.is_active %} (Inactive){% endif %}
+                        </option>
+                    {% endfor %}
+                    {% if has_unassigned_section %}
+                        <option value="unassigned" {% if selected_section_value == 'unassigned' %}selected{% endif %}>
+                            Unassigned Section
+                        </option>
+                    {% endif %}
+                </select>
+            </div>
+
+            <div class="filter-actions">
+                <button type="submit" class="btn btn-primary">Filter</button>
+                {% if has_active_filters %}
+                    <a href="{% url 'instructor_my_students' %}" class="btn btn-secondary">Reset</a>
                 {% endif %}
             </div>
         </div>
-        <div style="display: flex; flex-wrap: wrap; gap: 10px;">
-            <a href="{% url 'export_instructor_students' %}{% if export_query_string %}?{{ export_query_string }}{% endif %}"
-               class="btn"
-               style="background-color: #27ae60; font-size: 13px; padding: 8px 14px;">
-                📥 Export Class List (CSV)
-            </a>
-            <a href="{% url 'instructor_dashboard' %}"
-               class="btn btn-secondary"
-               style="font-size: 13px; padding: 8px 14px;">
-                ← Back to Dashboard
-            </a>
-        </div>
-    </div>
+    </form>
 
-    <!-- Summary Metrics -->
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 22px;">
-        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 14px; text-align: center;">
-            <div style="font-size: 11px; font-weight: bold; color: #555; text-transform: uppercase;">Assigned Subjects</div>
-            <div style="font-size: 24px; font-weight: bold; color: #003366; margin-top: 4px;">{{ total_assigned_subjects }}</div>
-        </div>
-        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 14px; text-align: center;">
-            <div style="font-size: 11px; font-weight: bold; color: #555; text-transform: uppercase;">Distinct Students Shown</div>
-            <div style="font-size: 24px; font-weight: bold; color: #003366; margin-top: 4px;">{{ total_distinct_students }}</div>
-        </div>
-        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 14px; text-align: center;">
-            <div style="font-size: 11px; font-weight: bold; color: #555; text-transform: uppercase;">Subject Enrollments Shown</div>
-            <div style="font-size: 24px; font-weight: bold; color: #003366; margin-top: 4px;">{{ total_enrollments_shown }}</div>
-        </div>
-    </div>
-
-    {% if not assigned_subjects %}
-        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 28px; text-align: center; color: #555;">
-            <h3 style="color: #003366; margin: 0 0 8px 0;">No Assigned Subjects Yet</h3>
-            <p style="margin: 0; font-size: 14px;">
-                You do not currently have any active subjects assigned to your instructor profile.
-                Once an administrator assigns subjects to you, enrolled students will appear here automatically.
+    <!-- Empty States vs Subject -> Section Directory -->
+    {% if total_authorized_students == 0 %}
+        <section class="empty-state">
+            <h2>No Enrolled Students Found</h2>
+            <p style="margin-bottom: 0;">
+                There are currently no active students enrolled in your assigned subjects.
             </p>
-        </div>
+        </section>
+    {% elif not subject_groups %}
+        <section class="empty-state">
+            <h2>No Matching Students</h2>
+            <p>
+                No enrolled students matched your current search or filter criteria.
+            </p>
+            <a href="{% url 'instructor_my_students' %}" class="btn btn-secondary">
+                Clear Filters
+            </a>
+        </section>
     {% else %}
-        <!-- Search & Filter Bar -->
-        <form method="GET" action="{% url 'instructor_my_students' %}"
-              style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin-bottom: 24px;">
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: end;">
-                <div>
-                    <label for="id_q" style="display: block; font-size: 12px; font-weight: bold; color: #003366; margin-bottom: 5px;">
-                        Search Student
-                    </label>
-                    <input type="text"
-                           id="id_q"
-                           name="q"
-                           value="{{ search_query }}"
-                           placeholder="Student name or Student ID..."
-                           style="width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 4px; box-sizing: border-box;">
-                </div>
-
-                <div>
-                    <label for="id_subject" style="display: block; font-size: 12px; font-weight: bold; color: #003366; margin-bottom: 5px;">
-                        Subject
-                    </label>
-                    <select id="id_subject"
-                            name="subject"
-                            style="width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 4px; box-sizing: border-box; background: white;">
-                        <option value="">All Assigned Subjects</option>
-                        {% for subj in assigned_subjects %}
-                            <option value="{{ subj.id }}" {% if selected_subject_id == subj.id|stringformat:"s" %}selected{% endif %}>
-                                {{ subj.code }} — {{ subj.name }}
-                            </option>
-                        {% endfor %}
-                    </select>
-                </div>
-
-                <div>
-                    <label for="id_section" style="display: block; font-size: 12px; font-weight: bold; color: #003366; margin-bottom: 5px;">
-                        Section
-                    </label>
-                    <select id="id_section"
-                            name="section"
-                            style="width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 4px; box-sizing: border-box; background: white;">
-                        <option value="">All Sections</option>
-                        {% for sec in available_sections %}
-                            <option value="{{ sec.id }}" {% if selected_section_value == sec.id|stringformat:"s" %}selected{% endif %}>
-                                {{ sec.name }}{% if sec.academic_year %} — {{ sec.academic_year }}{% endif %}{% if not sec.is_active %} (Inactive){% endif %}
-                            </option>
-                        {% endfor %}
-                        {% if has_unassigned_section %}
-                            <option value="unassigned" {% if selected_section_value == 'unassigned' %}selected{% endif %}>
-                                Unassigned Section
-                            </option>
-                        {% endif %}
-                    </select>
-                </div>
-
-                <div style="display: flex; gap: 8px;">
-                    <button type="submit" class="btn" style="padding: 8px 16px; font-size: 13px;">
-                        Filter
-                    </button>
-                    {% if has_active_filters %}
-                        <a href="{% url 'instructor_my_students' %}" class="btn btn-secondary" style="padding: 8px 14px; font-size: 13px;">
-                            Reset
-                        </a>
-                    {% endif %}
-                </div>
-            </div>
-        </form>
-
-        <!-- Empty States vs Subject -> Section Directory -->
-        {% if total_authorized_students == 0 %}
-            <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 28px; text-align: center; color: #555;">
-                <h3 style="color: #003366; margin: 0 0 8px 0;">No Enrolled Students Found</h3>
-                <p style="margin: 0; font-size: 14px;">
-                    There are currently no active students enrolled in your assigned subjects.
-                </p>
-            </div>
-        {% elif not subject_groups %}
-            <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 28px; text-align: center; color: #555;">
-                <h3 style="color: #003366; margin: 0 0 8px 0;">No Matching Students</h3>
-                <p style="margin: 0 0 14px 0; font-size: 14px;">
-                    No enrolled students matched your current search or filter criteria.
-                </p>
-                <a href="{% url 'instructor_my_students' %}" class="btn btn-secondary" style="font-size: 13px; padding: 8px 14px;">
-                    Clear Filters
-                </a>
-            </div>
-        {% else %}
-            {% for subject_group in subject_groups %}
-                <div style="background: #ffffff; border: 1px solid #d5e0ec; border-radius: 8px; padding: 20px; margin-bottom: 24px; box-shadow: 0 2px 4px rgba(0,0,0,0.04);">
-                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; border-bottom: 2px solid #003366; padding-bottom: 10px; margin-bottom: 16px;">
-                        <div>
-                            <span class="badge badge-info" style="font-size: 12px; margin-right: 8px;">{{ subject_group.subject.code }}</span>
-                            <strong style="color: #003366; font-size: 18px;">{{ subject_group.subject.name }}</strong>
-                        </div>
-                        <span style="font-size: 13px; font-weight: bold; color: #003366; background: #eef5fc; padding: 4px 10px; border-radius: 4px;">
-                            Total students: {{ subject_group.total_students }}
-                        </span>
+        {% for subject_group in subject_groups %}
+            <section class="card" aria-label="{{ subject_group.subject.code }} {{ subject_group.subject.name }}">
+                <div class="subject-directory-header">
+                    <div class="subject-directory-header__title">
+                        <span class="badge badge-info">{{ subject_group.subject.code }}</span>
+                        <h2 class="subject-directory-header__name">{{ subject_group.subject.name }}</h2>
                     </div>
-
-                    {% if subject_group.sections %}
-                        {% for section_group in subject_group.sections %}
-                            <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid #003366; border-radius: 6px; padding: 14px 16px; margin-bottom: 16px;">
-                                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
-                                    <div style="font-weight: bold; color: #003366; font-size: 15px;">
-                                        {{ section_group.section_name }}{% if section_group.academic_year %} &mdash; {{ section_group.academic_year }}{% endif %}
-                                        {% if section_group.is_active == False %}
-                                            <span class="badge badge-warning" style="margin-left: 6px; font-size: 11px;">Inactive Section</span>
-                                        {% elif section_group.section is None %}
-                                            <span class="badge badge-warning" style="margin-left: 6px; font-size: 11px;">Unassigned</span>
-                                        {% endif %}
-                                    </div>
-                                    <span style="font-size: 12px; font-weight: bold; color: #334155; background: #ffffff; border: 1px solid #cbd5e1; padding: 3px 10px; border-radius: 12px;">
-                                        Total students: {{ section_group.student_count }}
-                                    </span>
-                                </div>
-
-                                <div style="overflow-x: auto;">
-                                    <table style="margin-top: 6px; background: #ffffff;">
-                                        <thead>
-                                            <tr>
-                                                <th style="width: 45px;">#</th>
-                                                <th>Student Name</th>
-                                                <th>Student ID</th>
-                                                <th>Section</th>
-                                                <th>Academic Year</th>
-                                                <th>Subject</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {% for stu in section_group.students %}
-                                                <tr>
-                                                    <td>{{ forloop.counter }}</td>
-                                                    <td>
-                                                        <strong>{{ stu.full_name }}</strong>
-                                                    </td>
-                                                    <td><code>{{ stu.student_id }}</code></td>
-                                                    <td>
-                                                        {% if stu.section %}
-                                                            {{ stu.section.name }}{% if not stu.section.is_active %} <em>(Inactive)</em>{% endif %}
-                                                        {% else %}
-                                                            <em>Unassigned</em>
-                                                        {% endif %}
-                                                    </td>
-                                                    <td>
-                                                        {% if stu.section and stu.section.academic_year %}
-                                                            {{ stu.section.academic_year }}
-                                                        {% else %}
-                                                            <span style="color: #888;">&mdash;</span>
-                                                        {% endif %}
-                                                    </td>
-                                                    <td>
-                                                        <span class="badge badge-info">{{ subject_group.subject.code }}</span>
-                                                    </td>
-                                                </tr>
-                                            {% endfor %}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </div>
-                        {% endfor %}
-                    {% else %}
-                        <p style="margin: 0; font-size: 13px; color: #666;">
-                            No students are currently enrolled in this subject.
-                        </p>
-                    {% endif %}
+                    <span class="count-pill">Total students: {{ subject_group.total_students }}</span>
                 </div>
-            {% endfor %}
-        {% endif %}
-    {% endif %}
 
-</div>
+                {% if subject_group.sections %}
+                    {% for section_group in subject_group.sections %}
+                        <div class="section-group">
+                            <div class="section-group__header">
+                                <div class="section-group__title">
+                                    <span>{{ section_group.section_name }}{% if section_group.academic_year %} - {{ section_group.academic_year }}{% endif %}</span>
+                                    {% if section_group.is_active == False %}
+                                        <span class="badge badge-warning">Inactive Section</span>
+                                    {% elif section_group.section is None %}
+                                        <span class="badge badge-warning">Unassigned</span>
+                                    {% endif %}
+                                </div>
+                                <span class="section-group__count">
+                                    Total students: {{ section_group.student_count }}
+                                </span>
+                            </div>
+
+                            <div class="table-responsive">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th style="width: 48px;">#</th>
+                                            <th>Student Name</th>
+                                            <th>Student ID</th>
+                                            <th>Section</th>
+                                            <th>Academic Year</th>
+                                            <th>Subject</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for stu in section_group.students %}
+                                            <tr>
+                                                <td>{{ forloop.counter }}</td>
+                                                <td><strong>{{ stu.full_name }}</strong></td>
+                                                <td class="text-nowrap"><code>{{ stu.student_id }}</code></td>
+                                                <td class="text-nowrap">
+                                                    {% if stu.section %}
+                                                        {{ stu.section.name }}{% if not stu.section.is_active %} <em>(Inactive)</em>{% endif %}
+                                                    {% else %}
+                                                        <em>Unassigned</em>
+                                                    {% endif %}
+                                                </td>
+                                                <td class="text-nowrap">
+                                                    {% if stu.section and stu.section.academic_year %}
+                                                        {{ stu.section.academic_year }}
+                                                    {% else %}
+                                                        <span class="text-muted">-</span>
+                                                    {% endif %}
+                                                </td>
+                                                <td class="text-nowrap">
+                                                    <span class="badge badge-info">{{ subject_group.subject.code }}</span>
+                                                </td>
+                                            </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    {% endfor %}
+                {% else %}
+                    <p class="text-muted" style="margin-bottom: 0;">
+                        No students are currently enrolled in this subject.
+                    </p>
+                {% endif %}
+            </section>
+        {% endfor %}
+    {% endif %}
+{% endif %}
 {% endblock %}

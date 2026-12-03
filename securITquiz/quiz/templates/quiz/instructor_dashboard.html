@@ -1,141 +1,167 @@
 {% extends 'quiz/base.html' %}
-{% block content %}
-    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; margin-bottom: 25px;">
-        <h2 style="color: #003366; margin: 0;">Instructor Dashboard</h2>
-        <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-            <a href="{% url 'instructor_my_students' %}" class="btn btn-gold">👥 My Students</a>
-            <a href="{% url 'create_quiz' %}" class="btn">+ Create New Quiz</a>
-            {% if is_administrator %}
-                <a href="{% url 'security_logs' %}" class="btn btn-secondary">🛡️ Security Logs</a>
-            {% endif %}
-        </div>
-    </div>
 
-    <!-- Assigned Subjects Overview -->
-    <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px 20px; margin-bottom: 25px;">
-        <h3 style="color: #003366; margin: 0 0 10px 0; font-size: 16px;">📚 Assigned Subjects</h3>
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1 class="page-header__title">Instructor Dashboard</h1>
+        <p class="page-header__subtitle">Manage your assessments, access PINs, result publication, and assigned cohorts.</p>
+    </div>
+    <div class="page-header__actions">
+        <a href="{% url 'create_quiz' %}" class="btn btn-primary">Create New Quiz</a>
+        <a href="{% url 'instructor_my_students' %}" class="btn btn-gold">My Students</a>
+        {% if is_administrator %}
+            <a href="{% url 'security_logs' %}" class="btn btn-secondary">Security Logs</a>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Assigned Subjects Overview -->
+<section class="context-bar" aria-label="Assigned subjects">
+    <div class="context-bar__group">
+        <span class="context-bar__label">Assigned Subjects:</span>
         {% if assigned_subjects %}
-            <div style="display: flex; flex-wrap: wrap; gap: 10px;">
+            <div class="context-bar__tags">
                 {% for subj in assigned_subjects %}
-                    <span class="badge badge-info" style="font-size: 13px; padding: 6px 12px;">
-                        <strong>{{ subj.code }}</strong> &mdash; {{ subj.name }}
-                    </span>
+                    <span class="badge badge-info">{{ subj.code }} - {{ subj.name }}</span>
                 {% endfor %}
             </div>
         {% else %}
-            <p style="margin: 0; font-size: 13px; color: #666;">
-                No subjects are currently assigned to your instructor profile.
-            </p>
+            <span class="text-muted">No subjects are currently assigned to your instructor profile.</span>
         {% endif %}
     </div>
+</section>
 
-    <h3 style="color: #003366; border-bottom: 2px solid #FFD700; padding-bottom: 8px;">Managed Quizzes</h3>
-    <table>
-        <thead>
-            <tr>
-                <th>Title &amp; Academic Scope</th>
-                <th>Access PIN</th>
-                <th>Time</th>
-                <th>Pass Req.</th>
-                <th>Status</th>
-                <th>Results</th>
-                <th>Actions</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for quiz in quizzes %}
-            <tr>
-                <td>
-                    <strong>{{ quiz.title }}</strong><br>
-                    <span style="font-size: 11px; color: #555;">
-                        Subject:
-                        {% if quiz.subject %}
-                            <strong>{{ quiz.subject.code }} - {{ quiz.subject.name }}</strong>
-                        {% else %}
-                            <em>Unrestricted</em>
-                        {% endif %}
-                        &bull; Sections:
-                        {% with quiz_sections=quiz.sections.all %}
-                            {% if quiz_sections %}
-                                {% for sec in quiz_sections %}{{ sec.name }}{% if not forloop.last %}, {% endif %}{% endfor %}
+<!-- Managed Quizzes -->
+<section class="card" aria-labelledby="managed-quizzes-heading">
+    <div class="card__header">
+        <h2 id="managed-quizzes-heading" class="card__title">Managed Quizzes</h2>
+    </div>
+
+    <div class="table-responsive">
+        <table>
+            <thead>
+                <tr>
+                    <th>Title &amp; Academic Scope</th>
+                    <th>Access PIN</th>
+                    <th>Time</th>
+                    <th>Pass Req.</th>
+                    <th>Status</th>
+                    <th>Results</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for quiz in quizzes %}
+                <tr>
+                    <td>
+                        <div class="table-cell-title">{{ quiz.title }}</div>
+                        <div class="table-cell-meta">
+                            Subject:
+                            {% if quiz.subject %}
+                                <strong>{{ quiz.subject.code }} - {{ quiz.subject.name }}</strong>
                             {% else %}
-                                <em>All Sections</em>
+                                <em>Unrestricted</em>
                             {% endif %}
-                        {% endwith %}
-                    </span><br>
-                    <span style="font-size: 11px; color: #777;">Deadline: {{ quiz.deadline|date:"M d, Y h:i A" }}</span>
-                </td>
-                <td><code style="font-size: 14px; font-weight: bold; color: #003366; background: #eef5fc; padding: 3px 6px; border-radius: 3px;">{{ quiz.access_pin }}</code></td>
-                <td>{{ quiz.time_limit_minutes }}m</td>
-                <td>{{ quiz.passing_percentage|floatformat:0 }}%</td>
-                <td>
-                    <form method="POST" action="{% url 'toggle_quiz_status' quiz.id %}" style="display: inline;">
-                        {% csrf_token %}
-                        {% if quiz.is_active %}
-                            <button type="submit" class="btn" style="padding: 4px 8px; font-size: 11px; background-color: #27ae60;" title="Click to deactivate quiz">
-                                ✓ Active
-                            </button>
-                        {% else %}
-                            <button type="submit" class="btn" style="padding: 4px 8px; font-size: 11px; background-color: #7f8c8d;" title="Click to activate quiz">
-                                ✕ Inactive
-                            </button>
-                        {% endif %}
-                    </form>
-                </td>
-                <td>
-                    <form method="POST" action="{% url 'toggle_quiz_results' quiz.id %}" style="display: inline;">
-                        {% csrf_token %}
-                        {% if quiz.results_released %}
-                            <button type="submit" class="btn" style="padding: 4px 8px; font-size: 11px; background-color: #2980b9;" title="Click to withhold results">
-                                📢 Released
-                            </button>
-                        {% else %}
-                            <button type="submit" class="btn btn-gold" style="padding: 4px 8px; font-size: 11px;" title="Click to release results to students">
-                                🔒 Hidden
-                            </button>
-                        {% endif %}
-                    </form>
-                </td>
-                <td>
-                    <div style="display: flex; gap: 5px;">
-                        <a href="{% url 'edit_quiz' quiz.id %}" class="btn" style="padding: 5px 10px; font-size: 12px;">Edit</a>
-                        <a href="{% url 'instructor_quiz_results' quiz.id %}" class="btn" style="padding: 5px 10px; font-size: 12px; background-color: #003366; color: #FFD700;">Results</a>
-                    </div>
-                </td>
-            </tr>
-            {% empty %}
-            <tr><td colspan="7" style="text-align: center; color: #888; padding: 25px;">No quizzes created yet. Click "+ Create New Quiz" to start.</td></tr>
-            {% endfor %}
-        </tbody>
-    </table>
+                            | Sections:
+                            {% with quiz_sections=quiz.sections.all %}
+                                {% if quiz_sections %}
+                                    {% for sec in quiz_sections %}{{ sec.name }}{% if not forloop.last %}, {% endif %}{% endfor %}
+                                {% else %}
+                                    <em>All Sections</em>
+                                {% endif %}
+                            {% endwith %}
+                        </div>
+                        <div class="table-cell-meta">Deadline: {{ quiz.deadline|date:"M d, Y h:i A" }}</div>
+                    </td>
+                    <td class="text-nowrap">
+                        <code class="code-chip">{{ quiz.access_pin }}</code>
+                    </td>
+                    <td class="text-nowrap">{{ quiz.time_limit_minutes }}m</td>
+                    <td class="text-nowrap">{{ quiz.passing_percentage|floatformat:0 }}%</td>
+                    <td class="text-nowrap">
+                        <form method="POST" action="{% url 'toggle_quiz_status' quiz.id %}" class="inline-form">
+                            {% csrf_token %}
+                            {% if quiz.is_active %}
+                                <button type="submit" class="btn btn-success btn-sm" title="Click to deactivate quiz">
+                                    Active
+                                </button>
+                            {% else %}
+                                <button type="submit" class="btn btn-secondary btn-sm" title="Click to activate quiz">
+                                    Inactive
+                                </button>
+                            {% endif %}
+                        </form>
+                    </td>
+                    <td class="text-nowrap">
+                        <form method="POST" action="{% url 'toggle_quiz_results' quiz.id %}" class="inline-form">
+                            {% csrf_token %}
+                            {% if quiz.results_released %}
+                                <button type="submit" class="btn btn-primary btn-sm" title="Click to withhold results">
+                                    Released
+                                </button>
+                            {% else %}
+                                <button type="submit" class="btn btn-gold btn-sm" title="Click to release results to students">
+                                    Hidden
+                                </button>
+                            {% endif %}
+                        </form>
+                    </td>
+                    <td class="text-nowrap">
+                        <div class="table-actions">
+                            <a href="{% url 'edit_quiz' quiz.id %}" class="btn btn-outline btn-sm">Edit</a>
+                            <a href="{% url 'instructor_quiz_results' quiz.id %}" class="btn btn-primary btn-sm">Results</a>
+                        </div>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="7" class="table-empty-cell">No quizzes created yet. Click "Create New Quiz" to start.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
 
-    {% if authorized_students %}
-    <h3 style="margin-top: 35px; color: #003366; border-bottom: 2px solid #003366; padding-bottom: 8px;">Enrolled Students in Assigned Subjects</h3>
-    <table>
-        <thead>
-            <tr>
-                <th>Student Name</th>
-                <th>Student ID</th>
-                <th>Section</th>
-                <th>Enrolled Subjects</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for stu in authorized_students %}
-            <tr>
-                <td><strong>{{ stu.full_name }}</strong> (@{{ stu.user.username }})</td>
-                <td>{{ stu.student_id }}</td>
-                <td>{% if stu.section %}{{ stu.section }}{% else %}<em>Unassigned</em>{% endif %}</td>
-                <td>
-                    {% for s in stu.enrolled_subjects.all %}
-                        {% if s in assigned_subjects %}
-                            <span class="badge badge-info">{{ s.code }}</span>
-                        {% endif %}
-                    {% endfor %}
-                </td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
-    {% endif %}
+{% if authorized_students %}
+<section class="card" aria-labelledby="enrolled-students-heading">
+    <div class="card__header card__header--navy">
+        <h2 id="enrolled-students-heading" class="card__title">Enrolled Students in Assigned Subjects</h2>
+    </div>
+
+    <div class="table-responsive">
+        <table>
+            <thead>
+                <tr>
+                    <th>Student Name</th>
+                    <th>Student ID</th>
+                    <th>Section</th>
+                    <th>Enrolled Subjects</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for stu in authorized_students %}
+                <tr>
+                    <td>
+                        <strong>{{ stu.full_name }}</strong>
+                        <span class="text-muted">(@{{ stu.user.username }})</span>
+                    </td>
+                    <td class="text-nowrap"><code>{{ stu.student_id }}</code></td>
+                    <td class="text-nowrap">{% if stu.section %}{{ stu.section }}{% else %}<em>Unassigned</em>{% endif %}</td>
+                    <td>
+                        <div class="context-bar__tags">
+                            {% for s in stu.enrolled_subjects.all %}
+                                {% if s in assigned_subjects %}
+                                    <span class="badge badge-info">{{ s.code }}</span>
+                                {% endif %}
+                            {% endfor %}
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endif %}
 {% endblock %}
