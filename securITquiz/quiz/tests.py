@@ -6799,8 +6799,9 @@ class AdministratorSecurityLogsPrivacyAndTimezoneTests(TestCase):
         res = c.get(reverse('security_logs'))
         self.assertEqual(res.status_code, 200)
 
-        # Headings clearly state Timestamp (Philippine Time)
-        self.assertContains(res, '<th>Timestamp (Philippine Time)</th>', count=2)
+        # Headings display plain Timestamp while values remain in Asia/Manila time
+        self.assertContains(res, '<th>Timestamp</th>', count=2)
+        self.assertNotContains(res, 'Timestamp (Philippine Time)')
         self.assertNotContains(res, 'Timestamp (UTC)')
 
         # Displayed timestamps are converted to Asia/Manila (including next-day rollover)

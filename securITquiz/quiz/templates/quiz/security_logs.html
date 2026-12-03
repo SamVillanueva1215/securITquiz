@@ -3,30 +3,33 @@
 
 {% block content %}
 {% timezone "Asia/Manila" %}
-<div style="max-width: 950px; margin: 0 auto;">
+<div class="page-header">
+    <div>
+        <h1 class="page-header__title">Security Audit Logs &amp; Monitoring</h1>
+        <p class="page-header__subtitle">
+            Centralized immutable audit trail for authentication, exams, and cryptography
+        </p>
+    </div>
+    <div class="page-header__actions">
+        <a href="{% url 'instructor_dashboard' %}" class="btn btn-secondary">
+            Back to Dashboard
+        </a>
+    </div>
+</div>
 
-    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; margin-bottom: 25px;">
-        <div>
-            <h2 style="color: #003366; margin: 0 0 5px 0;">🛡️ Security Audit Logs & Monitoring</h2>
-            <span style="font-size: 13px; color: #666;">Centralized immutable audit trail for authentication, exams, and cryptography</span>
-        </div>
-        <div>
-            <a href="{% url 'instructor_dashboard' %}" class="btn btn-secondary">
-                ← Back to Dashboard
-            </a>
-        </div>
+<!-- System Security Event Log -->
+<section class="card" aria-labelledby="system-security-log-heading">
+    <div class="card__header">
+        <h2 id="system-security-log-heading" class="card__title">
+            System Security Event Log (Most Recent 200 Entries)
+        </h2>
     </div>
 
-    <!-- Security Summary Cards -->
-    <div style="background: #ffffff; border: 1px solid #e0e6ed; border-radius: 8px; padding: 22px; margin-bottom: 25px; box-shadow: 0 2px 4px rgba(0,0,0,0.04);">
-        <h3 style="color: #003366; margin: 0 0 15px 0; font-size: 17px; border-bottom: 2px solid #FFD700; padding-bottom: 8px;">
-            System Security Event Log (Most Recent 200 Entries)
-        </h3>
-
+    <div class="table-responsive">
         <table>
             <thead>
                 <tr>
-                    <th>Timestamp (Philippine Time)</th>
+                    <th>Timestamp</th>
                     <th>Actor</th>
                     <th>Action</th>
                     <th>Status</th>
@@ -36,18 +39,18 @@
             <tbody>
                 {% for record in audit_records %}
                 <tr>
-                    <td style="font-size: 12px; color: #555; white-space: nowrap;">
+                    <td class="text-nowrap text-muted">
                         {{ record.timestamp|date:"Y-m-d H:i:s" }}
                     </td>
                     <td>
                         <strong>{{ record.actor_username }}</strong>
                     </td>
-                    <td>
-                        <span class="badge {% if 'FAIL' in record.action or 'BLOCKED' in record.action %}badge-danger{% elif 'CONFIRM' in record.action or 'EXAM' in record.action %}badge-info{% elif 'SUCCESS' in record.action or 'CREATED' in record.action %}badge-success{% else %}badge-warning{% endif %}" style="font-size: 10px;">
+                    <td class="text-nowrap">
+                        <span class="badge {% if 'FAIL' in record.action or 'BLOCKED' in record.action %}badge-danger{% elif 'CONFIRM' in record.action or 'EXAM' in record.action %}badge-info{% elif 'SUCCESS' in record.action or 'CREATED' in record.action %}badge-success{% else %}badge-warning{% endif %}">
                             {{ record.action }}
                         </span>
                     </td>
-                    <td>
+                    <td class="text-nowrap">
                         {% if record.status == 'SUCCESS' or record.status == 'VALID' or record.status == 'CONFIRMED' %}
                             <span class="badge badge-success">{{ record.status }}</span>
                         {% elif record.status == 'FAILED' or record.status == 'TAMPER_ALERT' or record.status == 'BLOCKED' %}
@@ -56,13 +59,13 @@
                             <span class="badge badge-info">{{ record.status }}</span>
                         {% endif %}
                     </td>
-                    <td style="font-size: 12px; color: #444;">
+                    <td>
                         {{ record.display_details|truncatechars:100 }}
                     </td>
                 </tr>
                 {% empty %}
                 <tr>
-                    <td colspan="5" style="text-align: center; color: #888; padding: 25px;">
+                    <td colspan="5" class="table-empty-cell">
                         No audit records currently available.
                     </td>
                 </tr>
@@ -70,17 +73,21 @@
             </tbody>
         </table>
     </div>
+</section>
 
-    <!-- Login Activity Monitoring Table -->
-    <div style="background: #ffffff; border: 1px solid #e0e6ed; border-radius: 8px; padding: 22px; box-shadow: 0 2px 4px rgba(0,0,0,0.04);">
-        <h3 style="color: #003366; margin: 0 0 15px 0; font-size: 17px; border-bottom: 2px solid #003366; padding-bottom: 8px;">
+<!-- Authentication Activity Log -->
+<section class="card" aria-labelledby="auth-activity-log-heading">
+    <div class="card__header card__header--navy">
+        <h2 id="auth-activity-log-heading" class="card__title">
             Authentication Activity Log
-        </h3>
+        </h2>
+    </div>
 
+    <div class="table-responsive">
         <table>
             <thead>
                 <tr>
-                    <th>Timestamp (Philippine Time)</th>
+                    <th>Timestamp</th>
                     <th>Username Attempted</th>
                     <th>Action</th>
                     <th>Result</th>
@@ -89,20 +96,20 @@
             <tbody>
                 {% for log in security_records %}
                 <tr>
-                    <td style="font-size: 12px; color: #555;">{{ log.timestamp|date:"Y-m-d H:i:s" }}</td>
+                    <td class="text-nowrap text-muted">{{ log.timestamp|date:"Y-m-d H:i:s" }}</td>
                     <td><strong>{{ log.username_attempted }}</strong></td>
-                    <td><span class="badge badge-info" style="font-size: 10px;">{{ log.action }}</span></td>
-                    <td>
+                    <td class="text-nowrap"><span class="badge badge-info">{{ log.action }}</span></td>
+                    <td class="text-nowrap">
                         {% if log.is_success %}
-                            <span class="badge badge-success">✓ Authorized</span>
+                            <span class="badge badge-success">Authorized</span>
                         {% else %}
-                            <span class="badge badge-danger">✗ Denied / Flagged</span>
+                            <span class="badge badge-danger">Denied / Flagged</span>
                         {% endif %}
                     </td>
                 </tr>
                 {% empty %}
                 <tr>
-                    <td colspan="4" style="text-align: center; color: #888; padding: 20px;">
+                    <td colspan="4" class="table-empty-cell">
                         No login activity recorded yet.
                     </td>
                 </tr>
@@ -110,7 +117,6 @@
             </tbody>
         </table>
     </div>
-
-</div>
+</section>
 {% endtimezone %}
 {% endblock %}
