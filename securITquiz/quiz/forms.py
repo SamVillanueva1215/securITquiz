@@ -51,14 +51,37 @@ class StudentRegistrationForm(UserCreationForm):
         label="University Email"
     )
 
+    section = forms.ModelChoiceField(
+        queryset=Section.objects.none(),
+        label="Section",
+        required=True,
+        empty_label="Select your section",
+        error_messages={
+            "required": "Please select your section.",
+            "invalid_choice": "Please select a valid, active section.",
+        },
+    )
+
     class Meta:
         model = User
         fields = (
             "full_name",
             "student_id",
             "email",
+            "section",
             "username",
         )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        active_sections = Section.objects.filter(
+            is_active=True
+        ).order_by("name", "academic_year")
+        self.fields["section"].queryset = active_sections
+        self.has_active_sections = active_sections.exists()
+        if not self.has_active_sections:
+            self.fields["section"].empty_label = "No available sections"
+            self.fields["section"].widget.attrs["disabled"] = "disabled"
 
     def clean_email(self):
         email = self.cleaned_data.get("email")
@@ -80,8 +103,39 @@ class StudentRegistrationForm(UserCreationForm):
 
         return student_id
 
+    def clean_section(self):
+        section = self.cleaned_data.get("section")
+
+        if section is None or not Section.objects.filter(pk=section.pk, is_active=True).exists():
+            raise forms.ValidationError(
+                "Please select a valid, active section."
+            )
+
+        return section
+
+    def clean(self):
+        cleaned_data = super().clean()
+
+        if not self.has_active_sections:
+            raise forms.ValidationError(
+                "Registration is temporarily unavailable because there are no available sections."
+            )
+
+        return cleaned_data
+
     @transaction.atomic
     def save(self, commit=True):
+        selected_section = self.cleaned_data.get("section")
+        active_section = (
+            Section.objects.filter(pk=selected_section.pk, is_active=True).first()
+            if selected_section is not None
+            else None
+        )
+        if active_section is None:
+            raise forms.ValidationError(
+                "The selected section is no longer available. Please select an active section."
+            )
+
         user = super().save(commit=False)
 
         user.email = self.cleaned_data["email"]
@@ -94,7 +148,8 @@ class StudentRegistrationForm(UserCreationForm):
             StudentProfile.objects.create(
                 user=user,
                 full_name=self.cleaned_data["full_name"],
-                student_id=self.cleaned_data["student_id"]
+                student_id=self.cleaned_data["student_id"],
+                section=active_section,
             )
 
             student_group, created = Group.objects.get_or_create(

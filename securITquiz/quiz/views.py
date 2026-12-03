@@ -194,27 +194,37 @@ def register(request):
     if request.method == 'POST':
         form = StudentRegistrationForm(request.POST)
         if form.is_valid():
-            user = form.save()
-            ip = get_client_ip(request)
-            AuditLog.objects.create(
-                actor=user,
-                actor_username=user.username,
-                action='LOGIN_SUCCESS',
-                ip_address=ip,
-                status='REGISTERED',
-                details=f"Student account registered: {user.username}"
-            )
-            messages.success(
-                request,
-                'Your student account has been created successfully! You can now log in.'
-            )
-            return redirect('login')
+            try:
+                user = form.save()
+            except ValidationError as exc:
+                active_sections = Section.objects.filter(
+                    is_active=True
+                ).order_by('name', 'academic_year')
+                form.fields['section'].queryset = active_sections
+                form.has_active_sections = active_sections.exists()
+                form.add_error('section', exc)
+            else:
+                ip = get_client_ip(request)
+                AuditLog.objects.create(
+                    actor=user,
+                    actor_username=user.username,
+                    action='LOGIN_SUCCESS',
+                    ip_address=ip,
+                    status='REGISTERED',
+                    details=f"Student account registered: {user.username}"
+                )
+                messages.success(
+                    request,
+                    'Your student account has been created successfully! You can now log in.'
+                )
+                return redirect('login')
     else:
         form = StudentRegistrationForm()
 
     return render(request, 'quiz/register.html', {
         'form': form,
         'registration_type': 'student',
+        'has_active_sections': form.has_active_sections,
     })
 
 
