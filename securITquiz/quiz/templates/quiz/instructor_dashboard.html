@@ -2,7 +2,8 @@
 {% block content %}
     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; margin-bottom: 25px;">
         <h2 style="color: #003366; margin: 0;">Instructor Dashboard</h2>
-        <div style="display: flex; gap: 10px;">
+        <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+            <a href="{% url 'instructor_my_students' %}" class="btn btn-gold">👥 My Students</a>
             <a href="{% url 'create_quiz' %}" class="btn">+ Create New Quiz</a>
             {% if is_administrator %}
                 <a href="{% url 'security_logs' %}" class="btn btn-secondary">🛡️ Security Logs</a>

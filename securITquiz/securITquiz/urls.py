@@ -37,6 +37,8 @@ urlpatterns = [
 
     # Instructor Workflow & Quiz Management
     path('instructor/', views.instructor_dashboard, name='instructor_dashboard'),
+    path('instructor/students/', views.instructor_my_students, name='instructor_my_students'),
+    path('instructor/students/export/', views.export_instructor_students, name='export_instructor_students'),
     path('instructor/quiz/create/', views.create_quiz, name='create_quiz'),
     path('instructor/quiz/<int:quiz_id>/edit/', views.edit_quiz, name='edit_quiz'),
     path('instructor/quiz/<int:quiz_id>/toggle-status/', views.toggle_quiz_status, name='toggle_quiz_status'),

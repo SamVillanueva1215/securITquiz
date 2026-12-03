@@ -543,12 +543,19 @@ class QuizAttempt(models.Model):
 
     def save_answers_from_post(self, post_data):
         """
-        Validates and saves non-locked question answers from POST/mapping data
-        into saved_answers while enforcing server-side sequential progression
-        and automatic locking of earlier answered questions.
+        Validates and saves question answers from POST/mapping data into
+        saved_answers while the attempt is active. Students may answer and
+        revise any question in any order before final submission; answers
+        become immutable once the attempt is completed or a QuizSubmission exists.
         """
         if self.is_completed:
             raise ValidationError("Cannot modify answers for a completed quiz attempt.")
+
+        if QuizSubmission.objects.filter(
+            student_id=self.student_id,
+            quiz_id=self.quiz_id,
+        ).exists():
+            raise ValidationError("Cannot modify answers after a quiz submission has been finalized.")
 
         now = timezone.now()
         if self.quiz and self.quiz.deadline and now > self.quiz.deadline:
@@ -570,23 +577,14 @@ class QuizAttempt(models.Model):
             if qid_str not in ordered_qids:
                 ordered_qids.append(qid_str)
 
-        locked_list = [
-            str(qid) for qid in (self.locked_question_ids or [])
-            if str(qid) in questions_by_id
-        ]
-        locked_set = set(locked_list)
         answers = dict(self.saved_answers or {})
-        prior_non_empty = {
-            qid for qid in ordered_qids
-            if str(answers.get(qid, '')).strip() != ''
-        }
 
-        # 1. Validate all incoming question_<id> values for unlocked questions first
+        # 1. Validate all incoming question_<id> values for questions belonging to this quiz
         validated_inputs = {}
         for q in questions:
             qid_str = str(q.id)
             field_name = f"question_{q.id}"
-            if field_name not in post_data or qid_str in locked_set:
+            if field_name not in post_data:
                 continue
 
             raw_val = post_data.get(field_name)
@@ -614,101 +612,22 @@ class QuizAttempt(models.Model):
 
             validated_inputs[qid_str] = val
 
-        # 2. Parse optional client-supplied lock hints (restricted to valid quiz question IDs)
-        requested_lock_set = set()
-        for lock_key in ('lock_question_ids', 'lock_question_id'):
-            if hasattr(post_data, 'getlist'):
-                raw_items = post_data.getlist(lock_key)
-            elif lock_key in post_data:
-                raw_lock_val = post_data.get(lock_key)
-                if isinstance(raw_lock_val, (list, tuple, set)):
-                    raw_items = list(raw_lock_val)
-                elif raw_lock_val is not None:
-                    raw_items = [raw_lock_val]
-                else:
-                    raw_items = []
-            else:
-                raw_items = []
-
-            for item in raw_items:
-                for token in str(item).split(','):
-                    token = token.strip()
-                    if token and token in questions_by_id:
-                        requested_lock_set.add(token)
-
-        # 3. Determine authoritative sequential progression frontier (first unanswered question)
-        first_unanswered_idx = len(ordered_qids)
-        for idx, qid in enumerate(ordered_qids):
-            has_prior = (qid in prior_non_empty) or (qid in locked_set)
-            has_new = (validated_inputs.get(qid, '') != '')
-            if not has_prior and not has_new:
-                first_unanswered_idx = idx
-                break
-
-        # 4. Apply server-derived locking BEFORE conflicting updates (F-01 & F-03),
-        #    and ignore out-of-order submissions beyond first_unanswered_idx.
+        # 2. Persist all validated updates in any order (allowing revisions before submission)
         pending_updates = {}
-        newly_locked = []
+        for qid_str, new_val in validated_inputs.items():
+            if answers.get(qid_str) != new_val:
+                pending_updates[qid_str] = new_val
+                answers[qid_str] = new_val
 
-        def _lock_question(qid_str):
-            if qid_str not in locked_set:
-                locked_list.append(qid_str)
-                locked_set.add(qid_str)
-                newly_locked.append(qid_str)
-
-        for idx in range(first_unanswered_idx):
-            qid = ordered_qids[idx]
-            if qid in locked_set:
-                continue
-
-            should_lock = (
-                idx < first_unanswered_idx - 1
-                or idx < self.current_question_index
-                or qid in requested_lock_set
-                or any(
-                    ordered_qids[later_idx] in requested_lock_set
-                    for later_idx in range(idx + 1, first_unanswered_idx)
-                )
-            )
-
-            if should_lock and qid in prior_non_empty:
-                # F-03: Preserve existing non-empty saved answer when locking; ignore same-request mutation
-                _lock_question(qid)
-                continue
-
-            if qid in validated_inputs:
-                new_val = validated_inputs[qid]
-                if new_val != '' or qid not in prior_non_empty:
-                    if answers.get(qid) != new_val:
-                        pending_updates[qid] = new_val
-                        answers[qid] = new_val
-
-            if should_lock and str(answers.get(qid, '')).strip() != '':
-                _lock_question(qid)
-
-        # Allow harmless empty-string initialization on the current frontier question if not yet in answers
-        if first_unanswered_idx < len(ordered_qids):
-            frontier_qid = ordered_qids[first_unanswered_idx]
-            if (
-                frontier_qid not in locked_set
-                and frontier_qid not in prior_non_empty
-                and frontier_qid in validated_inputs
-                and validated_inputs[frontier_qid] == ''
-                and answers.get(frontier_qid) != ''
-            ):
-                pending_updates[frontier_qid] = ''
-                answers[frontier_qid] = ''
-
-        # 5. Consistently recalculate current_question_index from question_order and locked state (F-07)
+        # 3. Recalculate current_question_index from question_order and answered state
         if ordered_qids:
-            highest_locked_pos = max(
-                (idx for idx, qid in enumerate(ordered_qids) if qid in locked_set),
-                default=-1,
+            new_index = next(
+                (
+                    idx for idx, qid in enumerate(ordered_qids)
+                    if str(answers.get(qid, '')).strip() == ''
+                ),
+                len(ordered_qids) - 1,
             )
-            if highest_locked_pos >= 0:
-                new_index = min(highest_locked_pos + 1, max(0, len(ordered_qids) - 1))
-            else:
-                new_index = 0
         else:
             new_index = 0
 
@@ -716,9 +635,6 @@ class QuizAttempt(models.Model):
         if pending_updates:
             self.saved_answers = answers
             update_fields.append('saved_answers')
-        if newly_locked or locked_list != [str(qid) for qid in (self.locked_question_ids or [])]:
-            self.locked_question_ids = locked_list
-            update_fields.append('locked_question_ids')
         if new_index != self.current_question_index:
             self.current_question_index = new_index
             update_fields.append('current_question_index')

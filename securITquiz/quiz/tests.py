@@ -5,7 +5,7 @@ from django.contrib.auth.models import User, Group
 from django.utils import timezone
 from django.urls import reverse
 
-from quiz.models import Section, StudentProfile, InstructorProfile, Quiz, Question, QuizSubmission
+from quiz.models import Section, Subject, StudentProfile, InstructorProfile, Quiz, Question, QuizSubmission
 from quiz.forms import StudentRegistrationForm, QuizForm, validate_questions_data, generate_secure_pin
 from quiz.crypto import generate_dsa_signature, verify_dsa_signature
 
@@ -3750,7 +3750,8 @@ class Phase2CSecurityReviewHardeningTests(TestCase):
             locked_question_ids=[self.q_mcq.id],
         )
 
-        # Locked question cannot be overwritten; foreign question ID is ignored; valid updates work
+        # Legacy locked_question_ids no longer blocks revisions before submission;
+        # foreign question ID is still ignored; valid updates work.
         changed = attempt.save_answers_from_post({
             f'question_{self.q_mcq.id}': 'D',
             f'question_{self.other_q.id}': 'B',
@@ -3759,14 +3760,10 @@ class Phase2CSecurityReviewHardeningTests(TestCase):
         })
         self.assertTrue(changed)
         attempt.refresh_from_db()
-        self.assertEqual(attempt.saved_answers[str(self.q_mcq.id)], 'A')
+        self.assertEqual(attempt.saved_answers[str(self.q_mcq.id)], 'D')
         self.assertEqual(attempt.saved_answers[str(self.q_tf.id)], 'True')
         self.assertEqual(attempt.saved_answers[str(self.q_id.id)], '')
         self.assertNotIn(str(self.other_q.id), attempt.saved_answers)
-
-        # Unlock MCQ for invalid choice checks
-        attempt.locked_question_ids = []
-        attempt.save(update_fields=['locked_question_ids'])
 
         with self.assertRaises(ValidationError):
             attempt.save_answers_from_post({f'question_{self.q_mcq.id}': 'E'})
@@ -4677,51 +4674,47 @@ class StepDExaminationPinAndTimerVerificationTests(TestCase):
         self.assertLessEqual(resumed_page.context['remaining_seconds'], 19 * 60 + 15)
         self.assertEqual(attempt.saved_answers.get(str(self.q1.id)), 'A')
 
-        # 14. Student proceeds to Question 2, locking Question 1
+        # 14. Student proceeds to Question 2; Question 1 remains editable (not locked)
         save_q2_res = c.post(
             reverse('save_quiz_progress', args=[self.quiz.id]),
             {
                 f'question_{self.q1.id}': 'A',
                 f'question_{self.q2.id}': 'True',
-                'lock_question_ids': [str(self.q1.id)],
             },
             HTTP_X_REQUESTED_WITH='XMLHttpRequest',
         )
         self.assertEqual(save_q2_res.status_code, 200)
-        self.assertIn(str(self.q1.id), save_q2_res.json()['locked_question_ids'])
-        self.assertTrue(
-            AuditLog.objects.filter(actor=self.student, quiz=self.quiz, action='ANSWER_SAVED_LOCKED').exists()
-        )
+        self.assertEqual(save_q2_res.json()['locked_question_ids'], [])
 
-        # 15. Previously locked Question 1 cannot be modified (even via manipulated request)
-        tamper_locked_res = c.post(
+        # 15. Student revisits Question 1, changes it to 'D', then revises back to 'A'
+        revise_res = c.post(
             reverse('save_quiz_progress', args=[self.quiz.id]),
             {
-                f'question_{self.q1.id}': 'D',  # Attempt to change locked Q1 from A to D
+                f'question_{self.q1.id}': 'D',
                 f'question_{self.q2.id}': 'True',
             },
             HTTP_X_REQUESTED_WITH='XMLHttpRequest',
         )
-        self.assertEqual(tamper_locked_res.status_code, 200)
+        self.assertEqual(revise_res.status_code, 200)
         attempt.refresh_from_db()
-        self.assertEqual(attempt.saved_answers.get(str(self.q1.id)), 'A')
+        self.assertEqual(attempt.saved_answers.get(str(self.q1.id)), 'D')
 
-        # 16. Student proceeds to Question 3 (locking Q2) and answers 'sha-256' (lowercase)
+        # 16. Student proceeds to Question 3 ('sha-256' lowercase) and revises Question 1 back to 'A'
         save_q3_res = c.post(
             reverse('save_quiz_progress', args=[self.quiz.id]),
             {
+                f'question_{self.q1.id}': 'A',
                 f'question_{self.q2.id}': 'True',
                 f'question_{self.q3.id}': 'sha-256',
-                'lock_question_ids': [str(self.q1.id), str(self.q2.id)],
             },
             HTTP_X_REQUESTED_WITH='XMLHttpRequest',
         )
         self.assertEqual(save_q3_res.status_code, 200)
 
-        # 17. Student submits the examination (even attempting to spoof Q1='D' and score=0 in POST)
+        # 17. Student submits the examination (even attempting to spoof score=0 and percentage=0 in POST)
         submit_res = c.post(take_url, {
-            f'question_{self.q1.id}': 'D',
-            f'question_{self.q2.id}': 'False',
+            f'question_{self.q1.id}': 'A',
+            f'question_{self.q2.id}': 'True',
             f'question_{self.q3.id}': 'sha-256',
             'score': '0',
             'percentage': '0',
@@ -4800,8 +4793,8 @@ class StepDExaminationPinAndTimerVerificationTests(TestCase):
 
     def test_step_d_non_final_take_quiz_post_locks_question_and_redirects_without_refresh_kickout(self):
         """
-        Posting action='save_and_lock' to take_quiz locks the answered question and redirects back
-        to take_quiz without falsely triggering the page-refresh PIN kickout.
+        A non-final POST to take_quiz saves the answer and redirects back to take_quiz
+        without falsely triggering the page-refresh PIN kickout, and leaves the answer editable.
         """
         c = Client()
         c.post(reverse('login'), {'username': 'stu_stepd_3a', 'password': self.password})
@@ -4811,15 +4804,15 @@ class StepDExaminationPinAndTimerVerificationTests(TestCase):
         )
         c.get(reverse('take_quiz', args=[self.quiz.id]))
 
-        lock_res = c.post(reverse('take_quiz', args=[self.quiz.id]), {
+        save_res = c.post(reverse('take_quiz', args=[self.quiz.id]), {
             f'question_{self.q1.id}': 'A',
-            'lock_question_id': str(self.q1.id),
             'action': 'save_and_lock',
         })
-        self.assertRedirects(lock_res, reverse('take_quiz', args=[self.quiz.id]))
+        self.assertRedirects(save_res, reverse('take_quiz', args=[self.quiz.id]))
 
         attempt = QuizAttempt.objects.get(student=self.student, quiz=self.quiz)
-        self.assertIn(str(self.q1.id), attempt.locked_question_ids)
+        self.assertEqual(attempt.saved_answers.get(str(self.q1.id)), 'A')
+        self.assertEqual(attempt.locked_question_ids, [])
 
     def test_step_d_subject_and_section_unauthorized_access_logged_and_blocked(self):
         """
@@ -4872,13 +4865,13 @@ class StepDExaminationPinAndTimerVerificationTests(TestCase):
 
     def test_adv_01_omitting_lock_question_ids_cannot_modify_earlier_answer(self):
         """
-        Adversarial 1 (F-01): Omitting lock_question_ids while advancing to later questions
-        cannot bypass locking or overwrite an earlier saved answer.
+        Advancing to later questions keeps earlier answers editable before final submission
+        and preserves the latest validated answers without locking them.
         """
         c = Client()
         attempt = self._start_deterministic_attempt(c)
 
-        # Answer Q1 ('A') without lock_question_ids
+        # Answer Q1 ('A')
         r1 = c.post(
             reverse('save_quiz_progress', args=[self.quiz.id]),
             {f'question_{self.q1.id}': 'A'},
@@ -4888,7 +4881,7 @@ class StepDExaminationPinAndTimerVerificationTests(TestCase):
         attempt.refresh_from_db()
         self.assertEqual(attempt.saved_answers.get(str(self.q1.id)), 'A')
 
-        # Answer Q2 ('True') while omitting lock_question_ids and attempting to mutate Q1 -> 'D'
+        # Answer Q2 ('True') and revise Q1 -> 'D' before submission
         r2 = c.post(
             reverse('save_quiz_progress', args=[self.quiz.id]),
             {
@@ -4899,12 +4892,12 @@ class StepDExaminationPinAndTimerVerificationTests(TestCase):
         )
         self.assertEqual(r2.status_code, 200)
         attempt.refresh_from_db()
-        self.assertIn(str(self.q1.id), [str(x) for x in attempt.locked_question_ids])
-        self.assertEqual(attempt.saved_answers.get(str(self.q1.id)), 'A')
+        self.assertEqual(attempt.locked_question_ids, [])
+        self.assertEqual(attempt.saved_answers.get(str(self.q1.id)), 'D')
         self.assertEqual(attempt.saved_answers.get(str(self.q2.id)), 'True')
-        self.assertEqual(attempt.current_question_index, 1)
+        self.assertEqual(attempt.current_question_index, 2)
 
-        # Answer Q3 ('sha-256') while omitting lock_question_ids and attempting to mutate Q1 -> 'C' and Q2 -> 'False'
+        # Answer Q3 ('sha-256') and revise Q1 -> 'C' and Q2 -> 'False'
         r3 = c.post(
             reverse('save_quiz_progress', args=[self.quiz.id]),
             {
@@ -4916,16 +4909,16 @@ class StepDExaminationPinAndTimerVerificationTests(TestCase):
         )
         self.assertEqual(r3.status_code, 200)
         attempt.refresh_from_db()
-        self.assertIn(str(self.q2.id), [str(x) for x in attempt.locked_question_ids])
-        self.assertEqual(attempt.saved_answers.get(str(self.q1.id)), 'A')
-        self.assertEqual(attempt.saved_answers.get(str(self.q2.id)), 'True')
+        self.assertEqual(attempt.locked_question_ids, [])
+        self.assertEqual(attempt.saved_answers.get(str(self.q1.id)), 'C')
+        self.assertEqual(attempt.saved_answers.get(str(self.q2.id)), 'False')
         self.assertEqual(attempt.saved_answers.get(str(self.q3.id)), 'sha-256')
         self.assertEqual(attempt.current_question_index, 2)
 
     def test_adv_02_same_request_answer_mutation_when_locking_is_blocked(self):
         """
-        Adversarial 2 (F-03): Modifying a previously saved answer in the same request
-        that locks it (via lock_question_ids or save_and_lock) preserves the prior saved answer.
+        Legacy lock_question_ids / lock_question_id parameters are ignored while the attempt
+        is active so students can revise answers freely prior to final submission.
         """
         c = Client()
         attempt = self._start_deterministic_attempt(c)
@@ -4937,8 +4930,8 @@ class StepDExaminationPinAndTimerVerificationTests(TestCase):
             HTTP_X_REQUESTED_WITH='XMLHttpRequest',
         )
 
-        # Attempt to overwrite Q1='D' in the exact same request that locks Q1
-        res_lock = c.post(
+        # Revise Q1='D' even if legacy lock_question_ids is supplied
+        res_revise = c.post(
             reverse('save_quiz_progress', args=[self.quiz.id]),
             {
                 f'question_{self.q1.id}': 'D',
@@ -4946,13 +4939,13 @@ class StepDExaminationPinAndTimerVerificationTests(TestCase):
             },
             HTTP_X_REQUESTED_WITH='XMLHttpRequest',
         )
-        self.assertEqual(res_lock.status_code, 200)
+        self.assertEqual(res_revise.status_code, 200)
         attempt.refresh_from_db()
-        self.assertEqual(attempt.saved_answers.get(str(self.q1.id)), 'A')
-        self.assertIn(str(self.q1.id), [str(x) for x in attempt.locked_question_ids])
+        self.assertEqual(attempt.saved_answers.get(str(self.q1.id)), 'D')
+        self.assertEqual(attempt.locked_question_ids, [])
         self.assertEqual(attempt.current_question_index, 1)
 
-        # Save Q2='True' then attempt same-request mutation via take_quiz POST save_and_lock
+        # Save Q2='True' then revise Q2='False' via take_quiz non-final POST
         c.post(
             reverse('save_quiz_progress', args=[self.quiz.id]),
             {f'question_{self.q2.id}': 'True'},
@@ -4964,49 +4957,51 @@ class StepDExaminationPinAndTimerVerificationTests(TestCase):
             'action': 'save_and_lock',
         })
         attempt.refresh_from_db()
-        self.assertEqual(attempt.saved_answers.get(str(self.q2.id)), 'True')
-        self.assertIn(str(self.q2.id), [str(x) for x in attempt.locked_question_ids])
+        self.assertEqual(attempt.saved_answers.get(str(self.q2.id)), 'False')
+        self.assertEqual(attempt.locked_question_ids, [])
         self.assertEqual(attempt.current_question_index, 2)
 
     def test_adv_03_out_of_order_question_submissions_are_rejected(self):
         """
-        Adversarial 3 (F-01): Answering later questions in question_order while an earlier
-        question remains unanswered is ignored and cannot advance locking or progress.
+        Students may answer questions in any order without earlier unanswered questions
+        discarding later answers, while keeping original question_order intact.
         """
         c = Client()
         attempt = self._start_deterministic_attempt(c)
+        original_order = list(attempt.question_order)
 
-        # Attempt to answer Q2 and Q3 while Q1 is unanswered
+        # Answer Q2 and Q3 while Q1 is still unanswered
         r_skip = c.post(
             reverse('save_quiz_progress', args=[self.quiz.id]),
             {
                 f'question_{self.q2.id}': 'True',
                 f'question_{self.q3.id}': 'sha-256',
-                'lock_question_ids': [str(self.q2.id)],
             },
             HTTP_X_REQUESTED_WITH='XMLHttpRequest',
         )
         self.assertEqual(r_skip.status_code, 200)
         attempt.refresh_from_db()
-        self.assertNotIn(str(self.q2.id), attempt.saved_answers)
-        self.assertNotIn(str(self.q3.id), attempt.saved_answers)
+        self.assertEqual(attempt.saved_answers.get(str(self.q2.id)), 'True')
+        self.assertEqual(attempt.saved_answers.get(str(self.q3.id)), 'sha-256')
+        self.assertEqual(attempt.question_order, original_order)
         self.assertEqual(attempt.locked_question_ids, [])
+        # First unanswered question is still Q1 (index 0)
         self.assertEqual(attempt.current_question_index, 0)
 
-        # Answer Q1 ('A') and simultaneously try to skip Q2 by answering Q3 ('sha-256')
-        r_gap = c.post(
+        # Return to answer Q1 ('A') -> all three saved and index advances to end
+        r_fill = c.post(
             reverse('save_quiz_progress', args=[self.quiz.id]),
             {
                 f'question_{self.q1.id}': 'A',
-                f'question_{self.q3.id}': 'sha-256',
             },
             HTTP_X_REQUESTED_WITH='XMLHttpRequest',
         )
-        self.assertEqual(r_gap.status_code, 200)
+        self.assertEqual(r_fill.status_code, 200)
         attempt.refresh_from_db()
         self.assertEqual(attempt.saved_answers.get(str(self.q1.id)), 'A')
-        self.assertNotIn(str(self.q3.id), attempt.saved_answers)
-        self.assertEqual(attempt.current_question_index, 0)
+        self.assertEqual(attempt.saved_answers.get(str(self.q2.id)), 'True')
+        self.assertEqual(attempt.saved_answers.get(str(self.q3.id)), 'sha-256')
+        self.assertEqual(attempt.current_question_index, 2)
 
     def test_adv_04_submitting_answers_after_quiz_deadline_rejected(self):
         """
@@ -5201,51 +5196,52 @@ class StepDExaminationPinAndTimerVerificationTests(TestCase):
     def test_adv_09_accurate_current_question_index_across_autosave_locking_and_refresh(self):
         """
         Adversarial 9 (F-07): current_question_index is consistently recalculated from
-        authoritative question_order and locked state across autosave, locking, and refresh.
+        authoritative question_order and answered state across autosave, revision, and refresh.
         """
         c = Client()
         attempt = self._start_deterministic_attempt(c)
         self.assertEqual(attempt.current_question_index, 0)
 
-        # Autosave Q1 (unlocked) -> index remains 0
-        c.post(
+        # Autosave Q1 -> first unanswered is now Q2 (index 1)
+        r_q1 = c.post(
             reverse('save_quiz_progress', args=[self.quiz.id]),
             {f'question_{self.q1.id}': 'A'},
             HTTP_X_REQUESTED_WITH='XMLHttpRequest',
         )
+        self.assertEqual(r_q1.json()['current_question_index'], 1)
         attempt.refresh_from_db()
-        self.assertEqual(attempt.current_question_index, 0)
+        self.assertEqual(attempt.current_question_index, 1)
 
-        # Autosave Q2 (server locks Q1) -> index becomes 1
+        # Autosave Q2 -> first unanswered is now Q3 (index 2)
         r_q2 = c.post(
             reverse('save_quiz_progress', args=[self.quiz.id]),
             {f'question_{self.q2.id}': 'True'},
             HTTP_X_REQUESTED_WITH='XMLHttpRequest',
         )
-        self.assertEqual(r_q2.json()['current_question_index'], 1)
+        self.assertEqual(r_q2.json()['current_question_index'], 2)
         attempt.refresh_from_db()
-        self.assertEqual(attempt.current_question_index, 1)
+        self.assertEqual(attempt.current_question_index, 2)
 
-        # Simulate out-of-sync index=0 in DB while Q1 is already locked, then autosave Q2='False' (newly_locked=[])
+        # Simulate out-of-sync index=0 in DB while Q1 & Q2 are answered, then revise Q2='False' -> recalculates index=2
         QuizAttempt.objects.filter(pk=attempt.pk).update(current_question_index=0)
         r_q2_update = c.post(
             reverse('save_quiz_progress', args=[self.quiz.id]),
             {f'question_{self.q2.id}': 'False'},
             HTTP_X_REQUESTED_WITH='XMLHttpRequest',
         )
-        self.assertEqual(r_q2_update.json()['current_question_index'], 1)
+        self.assertEqual(r_q2_update.json()['current_question_index'], 2)
         attempt.refresh_from_db()
-        self.assertEqual(attempt.current_question_index, 1)
+        self.assertEqual(attempt.current_question_index, 2)
         self.assertEqual(attempt.saved_answers.get(str(self.q2.id)), 'False')
 
-        # Refresh take_quiz -> PIN re-verification -> resume preserves index=1
+        # Refresh take_quiz -> PIN re-verification -> resume preserves index=2
         refresh_res = c.get(reverse('take_quiz', args=[self.quiz.id]))
         self.assertRedirects(refresh_res, reverse('verify_quiz_pin', args=[self.quiz.id]))
         c.post(reverse('verify_quiz_pin', args=[self.quiz.id]), {'access_pin': 'CYB256'})
         attempt.refresh_from_db()
-        self.assertEqual(attempt.current_question_index, 1)
+        self.assertEqual(attempt.current_question_index, 2)
 
-        # Autosave Q3 (server locks Q2) -> index becomes 2
+        # Autosave Q3 -> all answered, index stays clamped at last question (2)
         r_q3 = c.post(
             reverse('save_quiz_progress', args=[self.quiz.id]),
             {f'question_{self.q3.id}': 'sha-256'},
@@ -5512,3 +5508,1328 @@ class StudentRegistrationSectionDropdownTests(TestCase):
         self.assertTrue(res.context['has_active_sections'])
         self.assertFalse(User.objects.filter(username='juan_delacruz').exists())
         self.assertFalse(StudentProfile.objects.filter(student_id='2025-00123').exists())
+
+
+class InstructorMyStudentsDirectoryTests(TestCase):
+    """
+    Feature 2 Tests: Instructor My Students Directory & CSV Export.
+    Covers role/approval authorization, strict subject-enrollment scoping,
+    Subject -> Section grouping, distinct student counts, unassigned & inactive
+    sections, search, subject/section/combined filters, CSV export with formula
+    injection protection, and empty states.
+    """
+
+    def setUp(self):
+        self.password = 'InstDir!Pass2026'
+        self.student_group, _ = Group.objects.get_or_create(name='Student')
+        self.instructor_group, _ = Group.objects.get_or_create(name='Instructor')
+
+        # Approved Instructor A (assigned IAS1 and NET2)
+        self.inst_a_user = User.objects.create_user(
+            username='inst_dir_a', email='inst_a@uni.edu', password=self.password
+        )
+        self.inst_a_user.groups.add(self.instructor_group)
+        self.inst_a_profile = InstructorProfile.objects.create(
+            user=self.inst_a_user,
+            full_name='Prof. Alice Cruz',
+            department='Information Technology',
+            status='APPROVED',
+        )
+
+        # Approved Instructor B (assigned DATA3 only)
+        self.inst_b_user = User.objects.create_user(
+            username='inst_dir_b', email='inst_b@uni.edu', password=self.password
+        )
+        self.inst_b_user.groups.add(self.instructor_group)
+        self.inst_b_profile = InstructorProfile.objects.create(
+            user=self.inst_b_user,
+            full_name='Prof. Bob Reyes',
+            department='Data Science',
+            status='APPROVED',
+        )
+
+        # Approved Instructor C (no assigned subjects)
+        self.inst_empty_user = User.objects.create_user(
+            username='inst_dir_empty', email='inst_empty@uni.edu', password=self.password
+        )
+        self.inst_empty_user.groups.add(self.instructor_group)
+        self.inst_empty_profile = InstructorProfile.objects.create(
+            user=self.inst_empty_user,
+            full_name='Prof. Empty Subjects',
+            status='APPROVED',
+        )
+
+        # Pending & Rejected Instructors
+        self.inst_pending_user = User.objects.create_user(
+            username='inst_dir_pending', email='pending@uni.edu', password=self.password
+        )
+        self.inst_pending_user.groups.add(self.instructor_group)
+        InstructorProfile.objects.create(
+            user=self.inst_pending_user,
+            full_name='Pending Instructor',
+            status='PENDING',
+        )
+
+        self.inst_rejected_user = User.objects.create_user(
+            username='inst_dir_rejected', email='rejected@uni.edu', password=self.password
+        )
+        self.inst_rejected_user.groups.add(self.instructor_group)
+        InstructorProfile.objects.create(
+            user=self.inst_rejected_user,
+            full_name='Rejected Instructor',
+            status='REJECTED',
+            rejection_reason='Not verified',
+        )
+
+        # Subjects
+        self.subj_ias = Subject.objects.create(
+            code='IAS1', name='Information Assurance and Security 1', is_active=True
+        )
+        self.subj_ias.instructors.add(self.inst_a_profile)
+
+        self.subj_net = Subject.objects.create(
+            code='NET2', name='Network Security', is_active=True
+        )
+        self.subj_net.instructors.add(self.inst_a_profile)
+
+        self.subj_data = Subject.objects.create(
+            code='DATA3', name='Data Analytics', is_active=True
+        )
+        self.subj_data.instructors.add(self.inst_b_profile)
+
+        self.subj_inactive = Subject.objects.create(
+            code='OLD0', name='Archived Subject', is_active=False
+        )
+        self.subj_inactive.instructors.add(self.inst_a_profile)
+
+        # Sections
+        self.sec_3a = Section.objects.create(
+            name='BSIT-WMD3A', academic_year='2026-2027', is_active=True
+        )
+        self.sec_3b = Section.objects.create(
+            name='BSIT-WMD3B', academic_year='2026-2027', is_active=True
+        )
+        self.sec_other = Section.objects.create(
+            name='BSCS-4Z', academic_year='2026-2027', is_active=True
+        )
+        self.sec_inactive = Section.objects.create(
+            name='BSIT-OLD1', academic_year='2024-2025', is_active=False
+        )
+
+        # Students
+        self.stu_a_user, self.stu_a = self._create_student(
+            'stu_dir_a', 'Student Alpha', 'TEST-001', self.sec_3a, [self.subj_ias, self.subj_net]
+        )
+        self.stu_b_user, self.stu_b = self._create_student(
+            'stu_dir_b', 'Student Bravo', 'TEST-002', self.sec_3a, [self.subj_ias]
+        )
+        self.stu_c_user, self.stu_c = self._create_student(
+            'stu_dir_c', 'Student Charlie', 'TEST-003', self.sec_3b, [self.subj_ias]
+        )
+        self.stu_d_user, self.stu_d = self._create_student(
+            'stu_dir_d', 'Student Delta', 'TEST-004', self.sec_3a, [self.subj_net]
+        )
+        # Same section as sec_3a, but ONLY enrolled in DATA3 (Instructor B's subject) -> must be excluded for Inst A
+        self.stu_same_sec_other_subj_user, self.stu_same_sec_other_subj = self._create_student(
+            'stu_dir_other_same_sec', 'Student OutsideSameSec', 'OTHER-001', self.sec_3a, [self.subj_data]
+        )
+        # Different section, enrolled only in DATA3 -> must be excluded for Inst A
+        self.stu_unrelated_user, self.stu_unrelated = self._create_student(
+            'stu_dir_unrelated', 'Student Unrelated', 'OTHER-002', self.sec_other, [self.subj_data]
+        )
+        # Student with missing/unassigned section enrolled in IAS1
+        self.stu_unassigned_user, self.stu_unassigned = self._create_student(
+            'stu_dir_unassigned', 'Student NoSection', 'TEST-005', None, [self.subj_ias]
+        )
+        # Student in an inactive section enrolled in NET2
+        self.stu_inactive_sec_user, self.stu_inactive_sec = self._create_student(
+            'stu_dir_inactsec', 'Student OldSection', 'TEST-006', self.sec_inactive, [self.subj_net]
+        )
+        # Student enrolled ONLY in inactive subject OLD0 -> must not appear
+        self.stu_inactive_subj_user, self.stu_inactive_subj = self._create_student(
+            'stu_dir_inactsubj', 'Student ArchivedSubj', 'ARCH-001', self.sec_3a, [self.subj_inactive]
+        )
+
+    def _create_student(self, username, full_name, student_id, section, subjects):
+        user = User.objects.create_user(
+            username=username, email=f'{username}@uni.edu', password=self.password
+        )
+        user.groups.add(self.student_group)
+        profile = StudentProfile.objects.create(
+            user=user,
+            full_name=full_name,
+            student_id=student_id,
+            section=section,
+        )
+        if subjects:
+            profile.enrolled_subjects.add(*subjects)
+        return user, profile
+
+    def test_01_approved_instructor_can_access_my_students_and_nav_link_present(self):
+        c = Client()
+        c.force_login(self.inst_a_user)
+
+        dash = c.get(reverse('instructor_dashboard'))
+        self.assertEqual(dash.status_code, 200)
+        self.assertContains(dash, reverse('instructor_my_students'))
+
+        res = c.get(reverse('instructor_my_students'))
+        self.assertEqual(res.status_code, 200)
+        self.assertTemplateUsed(res, 'quiz/instructor_my_students.html')
+        self.assertContains(res, 'My Students')
+        self.assertContains(res, 'Prof. Alice Cruz')
+
+    def test_02_unapproved_instructors_cannot_access_my_students(self):
+        for user in (self.inst_pending_user, self.inst_rejected_user):
+            c = Client()
+            c.force_login(user)
+            res = c.get(reverse('instructor_my_students'))
+            self.assertEqual(res.status_code, 403)
+
+    def test_03_student_and_anonymous_cannot_access_my_students(self):
+        c_anon = Client()
+        res_anon = c_anon.get(reverse('instructor_my_students'))
+        self.assertEqual(res_anon.status_code, 302)
+        self.assertIn(reverse('login'), res_anon.url)
+
+        c_stu = Client()
+        c_stu.force_login(self.stu_a_user)
+        res_stu = c_stu.get(reverse('instructor_my_students'))
+        self.assertEqual(res_stu.status_code, 403)
+
+    def test_04_instructor_sees_only_assigned_active_subjects(self):
+        c = Client()
+        c.force_login(self.inst_a_user)
+        res = c.get(reverse('instructor_my_students'))
+        self.assertEqual(res.status_code, 200)
+
+        assigned_codes = [s.code for s in res.context['assigned_subjects']]
+        self.assertEqual(assigned_codes, ['IAS1', 'NET2'])
+        self.assertContains(res, 'IAS1')
+        self.assertContains(res, 'NET2')
+        self.assertNotContains(res, 'DATA3')
+        self.assertNotContains(res, 'OLD0')
+
+    def test_05_and_06_only_enrolled_students_included_not_section_peers_or_unrelated_subjects(self):
+        c = Client()
+        c.force_login(self.inst_a_user)
+        res = c.get(reverse('instructor_my_students'))
+        self.assertEqual(res.status_code, 200)
+
+        # Enrolled students in IAS1 and NET2 are shown
+        self.assertContains(res, 'Student Alpha')
+        self.assertContains(res, 'Student Bravo')
+        self.assertContains(res, 'Student Charlie')
+        self.assertContains(res, 'Student Delta')
+        self.assertContains(res, 'Student NoSection')
+        self.assertContains(res, 'Student OldSection')
+
+        # Students in the same section (BSIT-WMD3A) NOT enrolled in IAS1/NET2 are excluded
+        self.assertNotContains(res, 'Student OutsideSameSec')
+        self.assertNotContains(res, 'OTHER-001')
+        # Students from unrelated subjects/sections are excluded
+        self.assertNotContains(res, 'Student Unrelated')
+        self.assertNotContains(res, 'OTHER-002')
+        self.assertNotContains(res, 'BSCS-4Z')
+        # Students enrolled only in inactive subject are excluded
+        self.assertNotContains(res, 'Student ArchivedSubj')
+
+    def test_07_08_09_10_grouping_multi_subject_no_duplicates_and_accurate_counts(self):
+        c = Client()
+        c.force_login(self.inst_a_user)
+        res = c.get(reverse('instructor_my_students'))
+        self.assertEqual(res.status_code, 200)
+
+        groups_by_code = {g['subject'].code: g for g in res.context['subject_groups']}
+        self.assertEqual(set(groups_by_code.keys()), {'IAS1', 'NET2'})
+
+        # IAS1: BSIT-WMD3A (Alpha, Bravo = 2), BSIT-WMD3B (Charlie = 1), Unassigned Section (NoSection = 1) => total 4
+        ias_group = groups_by_code['IAS1']
+        self.assertEqual(ias_group['total_students'], 4)
+        ias_sec_map = {sg['section_name']: sg for sg in ias_group['sections']}
+        self.assertEqual(ias_sec_map['BSIT-WMD3A']['student_count'], 2)
+        self.assertEqual(
+            [s.student_id for s in ias_sec_map['BSIT-WMD3A']['students']],
+            ['TEST-001', 'TEST-002'],
+        )
+        self.assertEqual(ias_sec_map['BSIT-WMD3B']['student_count'], 1)
+        self.assertEqual(
+            [s.student_id for s in ias_sec_map['BSIT-WMD3B']['students']],
+            ['TEST-003'],
+        )
+        self.assertEqual(ias_sec_map['Unassigned Section']['student_count'], 1)
+        self.assertEqual(
+            [s.student_id for s in ias_sec_map['Unassigned Section']['students']],
+            ['TEST-005'],
+        )
+
+        # NET2: BSIT-WMD3A (Alpha, Delta = 2), BSIT-OLD1 (OldSection = 1) => total 3
+        net_group = groups_by_code['NET2']
+        self.assertEqual(net_group['total_students'], 3)
+        net_sec_map = {sg['section_name']: sg for sg in net_group['sections']}
+        self.assertEqual(net_sec_map['BSIT-WMD3A']['student_count'], 2)
+        self.assertEqual(
+            [s.student_id for s in net_sec_map['BSIT-WMD3A']['students']],
+            ['TEST-001', 'TEST-004'],
+        )
+        self.assertEqual(net_sec_map['BSIT-OLD1']['student_count'], 1)
+        self.assertEqual(net_sec_map['BSIT-OLD1']['is_active'], False)
+
+        # Student Alpha appears once in IAS1 and once in NET2, with no duplicates inside any group
+        for g in res.context['subject_groups']:
+            seen_ids = []
+            for sg in g['sections']:
+                ids = [s.id for s in sg['students']]
+                self.assertEqual(len(ids), len(set(ids)))
+                self.assertEqual(sg['student_count'], len(ids))
+                seen_ids.extend(ids)
+            self.assertEqual(len(seen_ids), len(set(seen_ids)))
+
+        # Distinct students across IAS1 + NET2 = 6 (Alpha counted once in distinct total, twice in enrollments)
+        self.assertEqual(res.context['total_distinct_students'], 6)
+        self.assertEqual(res.context['total_enrollments_shown'], 7)
+
+    def test_11_unassigned_and_inactive_sections_handled_gracefully(self):
+        c = Client()
+        c.force_login(self.inst_a_user)
+        res = c.get(reverse('instructor_my_students'))
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, 'Unassigned Section')
+        self.assertContains(res, 'Student NoSection')
+        self.assertContains(res, 'BSIT-OLD1')
+        self.assertContains(res, 'Inactive Section')
+        self.assertContains(res, 'Student OldSection')
+
+    def test_12_search_by_student_name_respects_instructor_scope(self):
+        c = Client()
+        c.force_login(self.inst_a_user)
+
+        res = c.get(reverse('instructor_my_students'), {'q': 'Bravo'})
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, 'Student Bravo')
+        self.assertNotContains(res, 'Student Alpha')
+        self.assertEqual(res.context['total_distinct_students'], 1)
+
+        # Searching for another instructor's student returns zero matches
+        res_other = c.get(reverse('instructor_my_students'), {'q': 'OutsideSameSec'})
+        self.assertEqual(res_other.status_code, 200)
+        self.assertNotContains(res_other, 'Student OutsideSameSec')
+        self.assertEqual(res_other.context['total_distinct_students'], 0)
+        self.assertContains(res_other, 'No Matching Students')
+
+    def test_13_search_by_student_id_respects_instructor_scope(self):
+        c = Client()
+        c.force_login(self.inst_a_user)
+
+        res = c.get(reverse('instructor_my_students'), {'q': 'TEST-004'})
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, 'Student Delta')
+        self.assertNotContains(res, 'Student Bravo')
+        self.assertEqual([g['subject'].code for g in res.context['subject_groups']], ['NET2'])
+
+        # Searching another instructor's student ID returns zero matches
+        res_other = c.get(reverse('instructor_my_students'), {'q': 'OTHER-002'})
+        self.assertEqual(res_other.status_code, 200)
+        self.assertEqual(res_other.context['total_distinct_students'], 0)
+
+    def test_14_subject_filter_and_unauthorized_subject_rejection(self):
+        c = Client()
+        c.force_login(self.inst_a_user)
+
+        res = c.get(reverse('instructor_my_students'), {'subject': self.subj_net.id})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual([g['subject'].code for g in res.context['subject_groups']], ['NET2'])
+        self.assertContains(res, 'Student Alpha')
+        self.assertContains(res, 'Student Delta')
+        self.assertContains(res, 'Student OldSection')
+        self.assertNotContains(res, 'Student Bravo')
+        self.assertNotContains(res, 'Student Charlie')
+
+        # Attempting to filter by another instructor's subject returns no records
+        res_unauth = c.get(reverse('instructor_my_students'), {'subject': self.subj_data.id})
+        self.assertEqual(res_unauth.status_code, 200)
+        self.assertEqual(res_unauth.context['subject_groups'], [])
+        self.assertEqual(res_unauth.context['total_distinct_students'], 0)
+        self.assertNotContains(res_unauth, 'Student Unrelated')
+
+    def test_15_section_filter_including_unassigned_and_unauthorized_section(self):
+        c = Client()
+        c.force_login(self.inst_a_user)
+
+        # Available sections dropdown must exclude sec_other (BSCS-4Z)
+        base_res = c.get(reverse('instructor_my_students'))
+        available_sec_ids = {sec.id for sec in base_res.context['available_sections']}
+        self.assertIn(self.sec_3a.id, available_sec_ids)
+        self.assertIn(self.sec_3b.id, available_sec_ids)
+        self.assertIn(self.sec_inactive.id, available_sec_ids)
+        self.assertNotIn(self.sec_other.id, available_sec_ids)
+
+        # Filter by BSIT-WMD3B -> only Charlie in IAS1
+        res_3b = c.get(reverse('instructor_my_students'), {'section': self.sec_3b.id})
+        self.assertEqual(res_3b.status_code, 200)
+        self.assertEqual([g['subject'].code for g in res_3b.context['subject_groups']], ['IAS1'])
+        self.assertContains(res_3b, 'Student Charlie')
+        self.assertNotContains(res_3b, 'Student Alpha')
+
+        # Filter by unassigned section -> only Student NoSection
+        res_unassigned = c.get(reverse('instructor_my_students'), {'section': 'unassigned'})
+        self.assertEqual(res_unassigned.status_code, 200)
+        self.assertContains(res_unassigned, 'Student NoSection')
+        self.assertNotContains(res_unassigned, 'Student Alpha')
+
+        # Attempting to filter by unrelated section ID returns zero results
+        res_other_sec = c.get(reverse('instructor_my_students'), {'section': self.sec_other.id})
+        self.assertEqual(res_other_sec.status_code, 200)
+        self.assertEqual(res_other_sec.context['total_distinct_students'], 0)
+
+    def test_16_combined_subject_section_and_search_filters(self):
+        c = Client()
+        c.force_login(self.inst_a_user)
+
+        res = c.get(
+            reverse('instructor_my_students'),
+            {
+                'subject': self.subj_ias.id,
+                'section': self.sec_3a.id,
+                'q': 'Alpha',
+            },
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(len(res.context['subject_groups']), 1)
+        self.assertEqual(res.context['subject_groups'][0]['subject'].code, 'IAS1')
+        self.assertEqual(res.context['total_distinct_students'], 1)
+        self.assertContains(res, 'Student Alpha')
+        self.assertNotContains(res, 'Student Bravo')
+        self.assertNotContains(res, 'Student Delta')
+
+    def test_17_csv_export_contains_expected_records_and_neutralizes_formula_injection(self):
+        import csv
+        import io
+
+        # Add an enrolled student with spreadsheet formula characters in full_name
+        self._create_student(
+            'stu_formula',
+            '=CMD("calc")',
+            'TEST-999',
+            self.sec_3b,
+            [self.subj_ias],
+        )
+
+        c = Client()
+        c.force_login(self.inst_a_user)
+        res = c.get(reverse('export_instructor_students'))
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res['Content-Type'], 'text/csv; charset=utf-8')
+        self.assertIn('attachment; filename="my_students.csv"', res['Content-Disposition'])
+
+        decoded = res.content.decode('utf-8')
+        self.assertTrue(decoded.startswith('\ufeff'))
+
+        rows = list(csv.reader(io.StringIO(decoded.lstrip('\ufeff'))))
+        self.assertEqual(
+            rows[0],
+            ['Student Name', 'Student ID', 'Subject Code', 'Subject Name', 'Section', 'Academic Year'],
+        )
+        data_rows = rows[1:]
+        # 7 original enrollments + 1 formula student = 8 rows
+        self.assertEqual(len(data_rows), 8)
+
+        # Student Alpha appears once for IAS1 and once for NET2
+        alpha_rows = [r for r in data_rows if r[1] == 'TEST-001']
+        self.assertEqual(len(alpha_rows), 2)
+        self.assertEqual({r[2] for r in alpha_rows}, {'IAS1', 'NET2'})
+
+        # Unassigned and inactive sections represented cleanly
+        unassigned_row = next(r for r in data_rows if r[1] == 'TEST-005')
+        self.assertEqual(unassigned_row[4], 'Unassigned')
+        self.assertEqual(unassigned_row[5], '')
+
+        inactive_sec_row = next(r for r in data_rows if r[1] == 'TEST-006')
+        self.assertEqual(inactive_sec_row[4], 'BSIT-OLD1 (Inactive)')
+        self.assertEqual(inactive_sec_row[5], '2024-2025')
+
+        # Formula injection neutralized with leading single quote
+        formula_row = next(r for r in data_rows if r[1] == 'TEST-999')
+        self.assertEqual(formula_row[0], '\'=CMD("calc")')
+
+        # Unrelated students excluded
+        exported_ids = {r[1] for r in data_rows}
+        self.assertNotIn('OTHER-001', exported_ids)
+        self.assertNotIn('OTHER-002', exported_ids)
+        self.assertNotIn('ARCH-001', exported_ids)
+
+    def test_18_csv_export_respects_filters_permissions_and_empty_results(self):
+        import csv
+        import io
+
+        c = Client()
+        c.force_login(self.inst_a_user)
+
+        # Filtered export: subject=IAS1, section=sec_3a, q=TEST-002
+        res = c.get(
+            reverse('export_instructor_students'),
+            {
+                'subject': self.subj_ias.id,
+                'section': self.sec_3a.id,
+                'q': 'TEST-002',
+            },
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertIn('my_students_IAS1_BSIT-WMD3A.csv', res['Content-Disposition'])
+        rows = list(csv.reader(io.StringIO(res.content.decode('utf-8').lstrip('\ufeff'))))
+        self.assertEqual(len(rows), 2)  # header + 1 matching student
+        self.assertEqual(rows[1][0], 'Student Bravo')
+        self.assertEqual(rows[1][1], 'TEST-002')
+        self.assertEqual(rows[1][2], 'IAS1')
+
+        # Attempting to export another instructor's subject yields header-only CSV (0 data rows)
+        res_unauth = c.get(
+            reverse('export_instructor_students'),
+            {'subject': self.subj_data.id},
+        )
+        self.assertEqual(res_unauth.status_code, 200)
+        unauth_rows = list(csv.reader(io.StringIO(res_unauth.content.decode('utf-8').lstrip('\ufeff'))))
+        self.assertEqual(len(unauth_rows), 1)  # header only
+
+    def test_19_unauthorized_users_cannot_access_export_endpoint(self):
+        # Anonymous redirects to login
+        res_anon = Client().get(reverse('export_instructor_students'))
+        self.assertEqual(res_anon.status_code, 302)
+        self.assertIn(reverse('login'), res_anon.url)
+
+        # Student, pending instructor, rejected instructor get 403
+        for user in (self.stu_a_user, self.inst_pending_user, self.inst_rejected_user):
+            c = Client()
+            c.force_login(user)
+            res = c.get(reverse('export_instructor_students'))
+            self.assertEqual(res.status_code, 403)
+
+    def test_20_empty_states_no_assigned_subjects_and_no_enrolled_students(self):
+        import csv
+        import io
+
+        # 20a. Instructor with no assigned subjects
+        c_empty = Client()
+        c_empty.force_login(self.inst_empty_user)
+        res_no_subj = c_empty.get(reverse('instructor_my_students'))
+        self.assertEqual(res_no_subj.status_code, 200)
+        self.assertContains(res_no_subj, 'No Assigned Subjects Yet')
+        self.assertEqual(res_no_subj.context['subject_groups'], [])
+
+        # Export still works gracefully with header-only CSV
+        res_csv = c_empty.get(reverse('export_instructor_students'))
+        self.assertEqual(res_csv.status_code, 200)
+        rows = list(csv.reader(io.StringIO(res_csv.content.decode('utf-8').lstrip('\ufeff'))))
+        self.assertEqual(len(rows), 1)
+
+        # 20b. Instructor assigned a subject that has zero enrolled students
+        empty_subj = Subject.objects.create(code='EMPTY1', name='Empty Course', is_active=True)
+        empty_subj.instructors.add(self.inst_empty_profile)
+
+        res_no_stu = c_empty.get(reverse('instructor_my_students'))
+        self.assertEqual(res_no_stu.status_code, 200)
+        self.assertContains(res_no_stu, 'No Enrolled Students Found')
+        self.assertEqual(res_no_stu.context['total_authorized_students'], 0)
+
+    def test_21_user_without_student_group_excluded_from_directory_and_csv(self):
+        import csv
+        import io
+
+        # Active user with a StudentProfile and valid subject enrollment,
+        # but NOT a member of the 'Student' group.
+        non_student_section = Section.objects.create(
+            name='BSIT-NONSTU', academic_year='2026-2027', is_active=True
+        )
+        non_student_user = User.objects.create_user(
+            username='profile_no_group',
+            email='nogroup@uni.edu',
+            password=self.password,
+            is_active=True,
+        )
+        non_student_profile = StudentProfile.objects.create(
+            user=non_student_user,
+            full_name='NonGroup ProfileUser',
+            student_id='NOGROUP-001',
+            section=non_student_section,
+        )
+        non_student_profile.enrolled_subjects.add(self.subj_ias)
+
+        c = Client()
+        c.force_login(self.inst_a_user)
+
+        # Excluded from HTML directory, counts, and available sections filter
+        res = c.get(reverse('instructor_my_students'))
+        self.assertEqual(res.status_code, 200)
+        self.assertNotContains(res, 'NonGroup ProfileUser')
+        self.assertNotContains(res, 'NOGROUP-001')
+        self.assertNotContains(res, 'BSIT-NONSTU')
+        self.assertEqual(res.context['total_distinct_students'], 6)
+        self.assertNotIn(
+            non_student_section.id,
+            {sec.id for sec in res.context['available_sections']},
+        )
+
+        # Also excluded from CSV export
+        res_csv = c.get(reverse('export_instructor_students'))
+        self.assertEqual(res_csv.status_code, 200)
+        rows = list(csv.reader(io.StringIO(res_csv.content.decode('utf-8').lstrip('\ufeff'))))
+        exported_ids = {r[1] for r in rows[1:]}
+        self.assertNotIn('NOGROUP-001', exported_ids)
+        self.assertEqual(len(rows) - 1, 7)
+
+    def test_22_csv_formula_injection_all_prefixes_and_leading_whitespace(self):
+        import csv
+        import io
+        from quiz.views import _sanitize_csv_cell
+
+        # Unit verification for all 4 formula prefixes + leading whitespace variants
+        dangerous_samples = [
+            '=SUM(A1:A2)',
+            '+1+1',
+            '-2+3',
+            '@SUM(1,2)',
+            '   =CMD("calc")',
+            '\t+1+1',
+            '\r-2+3',
+            '\n@SUM(1,2)',
+            ' \t\r\n=1+1',
+            '\n  +HYPERLINK("http://example.com")',
+            '\r\n-1+1',
+        ]
+        for sample in dangerous_samples:
+            self.assertEqual(_sanitize_csv_cell(sample), f"'{sample}")
+
+        # Normal values remain unchanged
+        for safe_val in ('Student Alpha', 'TEST-001', 'BSIT-WMD3A', '2026-2027', ''):
+            self.assertEqual(_sanitize_csv_cell(safe_val), safe_val)
+        self.assertEqual(_sanitize_csv_cell(None), '')
+
+        # End-to-end CSV export verification across all four prefixes & whitespace
+        payload_students = [
+            ('stu_f_eq', '=1+1', 'F-EQ'),
+            ('stu_f_plus', '+2+2', 'F-PLUS'),
+            ('stu_f_minus', '-3+3', 'F-MINUS'),
+            ('stu_f_at', '@SUM(1,2)', 'F-AT'),
+            ('stu_f_ws_nl', '\n\t =CMD()', 'F-WSNL'),
+            ('stu_f_ws_cr', '\r +1+1', 'F-WSCR'),
+            ('stu_f_ws_sp', '  -1+1', 'F-WSSP'),
+        ]
+        for uname, full_name, sid in payload_students:
+            self._create_student(uname, full_name, sid, self.sec_3b, [self.subj_ias])
+
+        c = Client()
+        c.force_login(self.inst_a_user)
+        res = c.get(reverse('export_instructor_students'), {'subject': self.subj_ias.id})
+        self.assertEqual(res.status_code, 200)
+
+        decoded = res.content.decode('utf-8')
+        self.assertTrue(decoded.startswith('\ufeff'))  # UTF-8 BOM preserved
+
+        rows = list(csv.reader(io.StringIO(decoded.lstrip('\ufeff'))))
+        by_sid = {r[1]: r for r in rows[1:]}
+
+        # Every dangerous payload is prefixed with a single quote
+        for _, raw_name, sid in payload_students:
+            self.assertIn(sid, by_sid)
+            self.assertEqual(by_sid[sid][0], f"'{raw_name}")
+
+        # Normal student values remain unaltered
+        self.assertEqual(by_sid['TEST-001'][0], 'Student Alpha')
+        self.assertEqual(by_sid['TEST-001'][1], 'TEST-001')
+        self.assertEqual(by_sid['TEST-001'][4], 'BSIT-WMD3A')
+        self.assertEqual(by_sid['TEST-001'][5], '2026-2027')
+
+
+class AnswerRevisionWithoutLockingTests(TestCase):
+    """
+    Focused regression tests verifying that answer locking is removed during active
+    examinations while preserving out-of-order answering, autosave/refresh/resume,
+    legacy unfinished attempt compatibility, post-submission immutability,
+    duplicate-submission prevention, timeout auto-submission, grading, and DSA signing.
+    """
+
+    def setUp(self):
+        self.password = 'Revise!Pass2026'
+        self.student_group, _ = Group.objects.get_or_create(name='Student')
+        self.instructor_group, _ = Group.objects.get_or_create(name='Instructor')
+
+        self.instructor = User.objects.create_user(
+            username='inst_revise', email='inst_revise@uni.edu', password=self.password
+        )
+        self.instructor.groups.add(self.instructor_group)
+        self.inst_profile = InstructorProfile.objects.create(
+            user=self.instructor,
+            full_name='Prof. Revision Tester',
+            status='APPROVED',
+        )
+
+        self.section = Section.objects.create(
+            name='BSIT-REV3A', academic_year='2026-2027', is_active=True
+        )
+        self.subject = Subject.objects.create(
+            code='REV101', name='Exam Revision Security', is_active=True
+        )
+        self.subject.instructors.add(self.inst_profile)
+
+        self.student = User.objects.create_user(
+            username='stu_revise', email='stu_revise@uni.edu', password=self.password
+        )
+        self.student.groups.add(self.student_group)
+        self.student_profile = StudentProfile.objects.create(
+            user=self.student,
+            full_name='Student Reviser',
+            student_id='REV-001',
+            section=self.section,
+        )
+        self.student_profile.enrolled_subjects.add(self.subject)
+
+        self.quiz = Quiz.objects.create(
+            title='Flexible Review Security Exam',
+            description='Test revising answers before submission.',
+            time_limit_minutes=30,
+            deadline=timezone.now() + timedelta(hours=2),
+            access_pin='REV123',
+            created_by=self.instructor,
+            subject=self.subject,
+            passing_percentage=50.0,
+            is_active=True,
+            results_released=False,
+        )
+        self.quiz.sections.add(self.section)
+
+        self.q1 = Question.objects.create(
+            quiz=self.quiz,
+            question_text='Which cipher is symmetric?',
+            question_type='MCQ',
+            option_a='AES',
+            option_b='RSA',
+            option_c='DSA',
+            option_d='ECC',
+            correct_answer='A',
+        )
+        self.q2 = Question.objects.create(
+            quiz=self.quiz,
+            question_text='Argon2 is used for password hashing.',
+            question_type='TF',
+            option_a='True',
+            option_b='False',
+            correct_answer='True',
+        )
+        self.q3 = Question.objects.create(
+            quiz=self.quiz,
+            question_text='Name the 256-bit SHA-2 digest algorithm.',
+            question_type='ID',
+            correct_answer='SHA-256',
+        )
+        self.q4 = Question.objects.create(
+            quiz=self.quiz,
+            question_text='Which protocol secures HTTP?',
+            question_type='MCQ',
+            option_a='FTP',
+            option_b='TLS',
+            option_c='ARP',
+            option_d='ICMP',
+            correct_answer='B',
+        )
+
+    def _start_exam(self, client):
+        client.post(reverse('login'), {'username': 'stu_revise', 'password': self.password})
+        client.post(reverse('verify_quiz_pin', args=[self.quiz.id]), {'access_pin': 'REV123'})
+        attempt = QuizAttempt.objects.get(student=self.student, quiz=self.quiz)
+        attempt.question_order = [self.q1.id, self.q2.id, self.q3.id, self.q4.id]
+        attempt.save(update_fields=['question_order'])
+        res = client.get(reverse('take_quiz', args=[self.quiz.id]))
+        self.assertEqual(res.status_code, 200)
+        return attempt, res
+
+    def test_01_revisit_revise_multiple_times_and_answer_out_of_order(self):
+        c = Client()
+        attempt, page = self._start_exam(c)
+        original_order = list(attempt.question_order)
+        original_deadline = attempt.deadline
+
+        # Page does not render disabled inputs or lock badges
+        self.assertNotContains(page, '🔒 Locked')
+        self.assertNotContains(page, 'disabled')
+
+        # Answer Q1 ('B' - wrong), skip Q2, answer Q3 ('MD5' - wrong) and Q4 ('B' - right)
+        r1 = c.post(
+            reverse('save_quiz_progress', args=[self.quiz.id]),
+            {
+                f'question_{self.q1.id}': 'B',
+                f'question_{self.q3.id}': 'MD5',
+                f'question_{self.q4.id}': 'B',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r1.json()['locked_question_ids'], [])
+        attempt.refresh_from_db()
+        self.assertEqual(attempt.saved_answers.get(str(self.q1.id)), 'B')
+        self.assertNotIn(str(self.q2.id), attempt.saved_answers)
+        self.assertEqual(attempt.saved_answers.get(str(self.q3.id)), 'MD5')
+        self.assertEqual(attempt.saved_answers.get(str(self.q4.id)), 'B')
+        self.assertEqual(attempt.question_order, original_order)
+        self.assertEqual(attempt.deadline, original_deadline)
+
+        # Return to Q2 ('True') and revise Q1 ('B' -> 'C' -> 'A') and Q3 ('MD5' -> 'sha-256')
+        c.post(
+            reverse('save_quiz_progress', args=[self.quiz.id]),
+            {
+                f'question_{self.q1.id}': 'C',
+                f'question_{self.q2.id}': 'True',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        attempt.refresh_from_db()
+        self.assertEqual(attempt.saved_answers.get(str(self.q1.id)), 'C')
+        self.assertEqual(attempt.saved_answers.get(str(self.q2.id)), 'True')
+
+        c.post(
+            reverse('save_quiz_progress', args=[self.quiz.id]),
+            {
+                f'question_{self.q1.id}': 'A',
+                f'question_{self.q3.id}': 'sha-256',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        attempt.refresh_from_db()
+        self.assertEqual(attempt.saved_answers.get(str(self.q1.id)), 'A')
+        self.assertEqual(attempt.saved_answers.get(str(self.q2.id)), 'True')
+        self.assertEqual(attempt.saved_answers.get(str(self.q3.id)), 'sha-256')
+        self.assertEqual(attempt.saved_answers.get(str(self.q4.id)), 'B')
+        self.assertEqual(attempt.question_order, original_order)
+        self.assertEqual(attempt.deadline, original_deadline)
+
+    def test_02_revised_answers_persist_across_refresh_and_pin_resume(self):
+        c = Client()
+        attempt, _ = self._start_exam(c)
+        initial_attempt_id = attempt.id
+        initial_order = list(attempt.question_order)
+        initial_deadline = attempt.deadline
+
+        # Answer Q1='D', then revise to Q1='A' and Q2='True'
+        c.post(
+            reverse('save_quiz_progress', args=[self.quiz.id]),
+            {f'question_{self.q1.id}': 'D'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        c.post(
+            reverse('save_quiz_progress', args=[self.quiz.id]),
+            {
+                f'question_{self.q1.id}': 'A',
+                f'question_{self.q2.id}': 'True',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        # Refresh triggers PIN re-verification
+        refresh_res = c.get(reverse('take_quiz', args=[self.quiz.id]))
+        self.assertRedirects(refresh_res, reverse('verify_quiz_pin', args=[self.quiz.id]))
+
+        # Re-enter PIN and resume
+        pin_res = c.post(reverse('verify_quiz_pin', args=[self.quiz.id]), {'access_pin': 'REV123'})
+        self.assertRedirects(pin_res, reverse('take_quiz', args=[self.quiz.id]), fetch_redirect_response=False)
+
+        resumed_page = c.get(reverse('take_quiz', args=[self.quiz.id]))
+        self.assertEqual(resumed_page.status_code, 200)
+        self.assertNotContains(resumed_page, 'disabled')
+        self.assertNotContains(resumed_page, '🔒 Locked')
+
+        # Latest revised answers, attempt ID, question_order, and deadline are preserved
+        attempt.refresh_from_db()
+        self.assertEqual(attempt.id, initial_attempt_id)
+        self.assertEqual(attempt.question_order, initial_order)
+        self.assertEqual(attempt.deadline, initial_deadline)
+        self.assertEqual(attempt.saved_answers.get(str(self.q1.id)), 'A')
+        self.assertEqual(attempt.saved_answers.get(str(self.q2.id)), 'True')
+
+        q_status_map = {item['question'].id: item for item in resumed_page.context['questions_with_status']}
+        self.assertEqual(q_status_map[self.q1.id]['saved_answer'], 'A')
+        self.assertFalse(q_status_map[self.q1.id]['is_locked'])
+        self.assertEqual(q_status_map[self.q2.id]['saved_answer'], 'True')
+        self.assertFalse(q_status_map[self.q2.id]['is_locked'])
+
+    def test_03_existing_attempt_with_legacy_locked_question_ids_is_editable_non_destructively(self):
+        c = Client()
+        attempt, _ = self._start_exam(c)
+        initial_deadline = attempt.deadline
+        initial_order = list(attempt.question_order)
+
+        # Simulate a pre-existing unfinished attempt that already has legacy locked_question_ids
+        attempt.saved_answers = {str(self.q1.id): 'D', str(self.q2.id): 'False'}
+        attempt.locked_question_ids = [str(self.q1.id), str(self.q2.id)]
+        attempt.save(update_fields=['saved_answers', 'locked_question_ids'])
+
+        # Re-open exam via PIN resume
+        c.get(reverse('take_quiz', args=[self.quiz.id]))
+        c.post(reverse('verify_quiz_pin', args=[self.quiz.id]), {'access_pin': 'REV123'})
+        page = c.get(reverse('take_quiz', args=[self.quiz.id]))
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, 'disabled')
+        self.assertNotContains(page, '🔒 Locked')
+
+        # Student can edit previously locked Q1 and Q2 without resetting attempt data
+        edit_res = c.post(
+            reverse('save_quiz_progress', args=[self.quiz.id]),
+            {
+                f'question_{self.q1.id}': 'A',
+                f'question_{self.q2.id}': 'True',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(edit_res.status_code, 200)
+        attempt.refresh_from_db()
+        self.assertEqual(attempt.saved_answers.get(str(self.q1.id)), 'A')
+        self.assertEqual(attempt.saved_answers.get(str(self.q2.id)), 'True')
+        self.assertEqual(attempt.deadline, initial_deadline)
+        self.assertEqual(attempt.question_order, initial_order)
+
+    def test_04_grading_and_dsa_signature_use_final_revised_answers(self):
+        c = Client()
+        self._start_exam(c)
+
+        # Initial answers: all wrong (0/4)
+        c.post(
+            reverse('save_quiz_progress', args=[self.quiz.id]),
+            {
+                f'question_{self.q1.id}': 'D',
+                f'question_{self.q2.id}': 'False',
+                f'question_{self.q3.id}': 'MD5',
+                f'question_{self.q4.id}': 'A',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        # Revise Q1, Q2, Q3 to correct; keep Q4 wrong (3/4 = 75.0%)
+        submit_res = c.post(
+            reverse('take_quiz', args=[self.quiz.id]),
+            {
+                f'question_{self.q1.id}': 'A',
+                f'question_{self.q2.id}': 'True',
+                f'question_{self.q3.id}': 'sha-256',
+                f'question_{self.q4.id}': 'A',
+                'action': 'submit_all',
+            },
+        )
+        sub = QuizSubmission.objects.get(student=self.student, quiz=self.quiz)
+        self.assertRedirects(submit_res, reverse('quiz_result', args=[sub.id]))
+        self.assertEqual(sub.score, 3.0)
+        self.assertEqual(sub.percentage, 75.0)
+        self.assertEqual(sub.answers.get(str(self.q1.id)), 'A')
+        self.assertEqual(sub.answers.get(str(self.q2.id)), 'True')
+        self.assertEqual(sub.answers.get(str(self.q3.id)), 'sha-256')
+        self.assertEqual(sub.answers.get(str(self.q4.id)), 'A')
+        self.assertEqual(sub.signature_version, 2)
+
+        # DSA v2 signature verifies over the final revised answers
+        self.assertTrue(
+            verify_dsa_signature(
+                student_username=self.student.username,
+                quiz_id=self.quiz.id,
+                score=sub.score,
+                percentage=sub.percentage,
+                timestamp_str=sub.submitted_at.isoformat(),
+                hex_signature=sub.dsa_signature,
+                answers=sub.answers,
+                signature_version=sub.signature_version,
+            )
+        )
+        # Tampering with a signed answer fails DSA verification
+        tampered = dict(sub.answers)
+        tampered[str(self.q4.id)] = 'B'
+        self.assertFalse(
+            verify_dsa_signature(
+                student_username=self.student.username,
+                quiz_id=self.quiz.id,
+                score=sub.score,
+                percentage=sub.percentage,
+                timestamp_str=sub.submitted_at.isoformat(),
+                hex_signature=sub.dsa_signature,
+                answers=tampered,
+                signature_version=sub.signature_version,
+            )
+        )
+
+    def test_05_post_submission_immutability_and_duplicate_submission_prevention(self):
+        from django.core.exceptions import ValidationError
+
+        c = Client()
+        attempt, _ = self._start_exam(c)
+
+        # Submit final answers: Q1='A', Q2='False', Q3='MD5', Q4='A' -> 1/4 = 25%
+        res_submit = c.post(
+            reverse('take_quiz', args=[self.quiz.id]),
+            {
+                f'question_{self.q1.id}': 'A',
+                f'question_{self.q2.id}': 'False',
+                f'question_{self.q3.id}': 'MD5',
+                f'question_{self.q4.id}': 'A',
+                'action': 'submit_all',
+            },
+        )
+        sub = QuizSubmission.objects.get(student=self.student, quiz=self.quiz)
+        self.assertRedirects(res_submit, reverse('quiz_result', args=[sub.id]))
+        attempt.refresh_from_db()
+        self.assertTrue(attempt.is_completed)
+
+        # 1. Re-forging PIN session and calling save_quiz_progress is rejected with 409
+        session = c.session
+        session[f'pin_verified_quiz_{self.quiz.id}'] = True
+        session.save()
+        res_save = c.post(
+            reverse('save_quiz_progress', args=[self.quiz.id]),
+            {
+                f'question_{self.q2.id}': 'True',
+                f'question_{self.q3.id}': 'SHA-256',
+                f'question_{self.q4.id}': 'B',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(res_save.status_code, 409)
+
+        # 2. Direct POST to take_quiz redirects to existing quiz_result without duplicating/modifying
+        res_resubmit = c.post(
+            reverse('take_quiz', args=[self.quiz.id]),
+            {
+                f'question_{self.q1.id}': 'A',
+                f'question_{self.q2.id}': 'True',
+                f'question_{self.q3.id}': 'SHA-256',
+                f'question_{self.q4.id}': 'B',
+                'action': 'submit_all',
+            },
+        )
+        self.assertRedirects(res_resubmit, reverse('quiz_result', args=[sub.id]))
+        self.assertEqual(QuizSubmission.objects.filter(student=self.student, quiz=self.quiz).count(), 1)
+
+        # 3. verify_quiz_pin refuses to reopen exam
+        res_pin = c.post(reverse('verify_quiz_pin', args=[self.quiz.id]), {'access_pin': 'REV123'})
+        self.assertRedirects(res_pin, reverse('quiz_result', args=[sub.id]))
+
+        # 4. Direct model-level save_answers_from_post raises ValidationError (is_completed guard)
+        with self.assertRaises(ValidationError):
+            attempt.save_answers_from_post({f'question_{self.q2.id}': 'True'})
+
+        # 5. Model-level QuizSubmission-existence guard blocks edits even if is_completed were stale/False
+        QuizAttempt.objects.filter(pk=attempt.pk).update(is_completed=False)
+        attempt.refresh_from_db()
+        with self.assertRaises(ValidationError):
+            attempt.save_answers_from_post({f'question_{self.q2.id}': 'True'})
+
+        # Original submission and attempt answers remain completely untouched
+        sub.refresh_from_db()
+        attempt.refresh_from_db()
+        self.assertEqual(sub.score, 1.0)
+        self.assertEqual(sub.answers.get(str(self.q2.id)), 'False')
+        self.assertEqual(attempt.saved_answers.get(str(self.q2.id)), 'False')
+
+    def test_06_timeout_auto_submission_grades_latest_revised_answers(self):
+        c = Client()
+        attempt, _ = self._start_exam(c)
+
+        # Save initial wrong answers, then revise Q1 and Q2 to correct before expiry
+        c.post(
+            reverse('save_quiz_progress', args=[self.quiz.id]),
+            {f'question_{self.q1.id}': 'D', f'question_{self.q2.id}': 'False'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        c.post(
+            reverse('save_quiz_progress', args=[self.quiz.id]),
+            {f'question_{self.q1.id}': 'A', f'question_{self.q2.id}': 'True'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        # Expire attempt timer
+        attempt.deadline = timezone.now() - timedelta(seconds=5)
+        attempt.save(update_fields=['deadline'])
+
+        # Post-expiry revision attempt via save_quiz_progress is rejected (400)
+        late_save = c.post(
+            reverse('save_quiz_progress', args=[self.quiz.id]),
+            {f'question_{self.q3.id}': 'SHA-256', f'question_{self.q4.id}': 'B'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(late_save.status_code, 400)
+
+        # Timeout submit grades ONLY the pre-expiry revised answers (2/4 = 50%)
+        timeout_res = c.post(
+            reverse('take_quiz', args=[self.quiz.id]),
+            {
+                f'question_{self.q1.id}': 'A',
+                f'question_{self.q2.id}': 'True',
+                f'question_{self.q3.id}': 'SHA-256',
+                f'question_{self.q4.id}': 'B',
+                'action': 'submit_all',
+            },
+        )
+        sub = QuizSubmission.objects.get(student=self.student, quiz=self.quiz)
+        self.assertRedirects(timeout_res, reverse('quiz_result', args=[sub.id]))
+        self.assertEqual(sub.score, 2.0)
+        self.assertEqual(sub.percentage, 50.0)
+        self.assertEqual(sub.answers.get(str(self.q1.id)), 'A')
+        self.assertEqual(sub.answers.get(str(self.q2.id)), 'True')
+        self.assertNotIn(str(self.q3.id), sub.answers)
+        self.assertTrue(
+            AuditLog.objects.filter(
+                actor=self.student,
+                quiz=self.quiz,
+                submission=sub,
+                action='EXAM_TIMEOUT_SUBMITTED',
+            ).exists()
+        )
+
+
+class AdministratorSecurityLogsPrivacyAndTimezoneTests(TestCase):
+    """
+    Tests for Administrator Security Logs improvements:
+    - Removal of IP Address columns from both AuditLog and SecurityLog tables.
+    - Display-only IP sanitization for historical and new AuditLog.details without
+      altering stored DB records or unrelated detail text.
+    - Philippine Time (Asia/Manila, UTC+8) display conversion with date rollover
+      while preserving UTC database storage and global TIME_ZONE='UTC' / USE_TZ=True.
+    - Preserved admin-only access control.
+    """
+
+    def setUp(self):
+        self.password = 'SecLogs!Pass2026'
+        self.admin_group, _ = Group.objects.get_or_create(name='Administrator')
+        self.instructor_group, _ = Group.objects.get_or_create(name='Instructor')
+        self.student_group, _ = Group.objects.get_or_create(name='Student')
+
+        self.admin_user = User.objects.create_user(
+            username='seclog_admin', email='seclog_admin@uni.edu', password=self.password
+        )
+        self.admin_user.groups.add(self.admin_group)
+
+        self.instructor_user = User.objects.create_user(
+            username='seclog_inst', email='seclog_inst@uni.edu', password=self.password
+        )
+        self.instructor_user.groups.add(self.instructor_group)
+        InstructorProfile.objects.create(
+            user=self.instructor_user,
+            full_name='Prof. Security Log Test',
+            status='APPROVED',
+        )
+
+        self.student_user = User.objects.create_user(
+            username='seclog_stu', email='seclog_stu@uni.edu', password=self.password
+        )
+        self.student_user.groups.add(self.student_group)
+
+    def test_01_ip_address_columns_absent_and_ip_values_hidden_from_both_tables(self):
+        audit = AuditLog.objects.create(
+            actor=self.student_user,
+            actor_username=self.student_user.username,
+            action='LOGIN_SUCCESS',
+            ip_address='203.0.113.42',
+            status='SUCCESS',
+            details='Student logged in cleanly.',
+        )
+        sec_log = SecurityLog.objects.create(
+            username_attempted=self.student_user.username,
+            ip_address='198.51.100.77',
+            is_success=True,
+            action='LOGIN_SUCCESS',
+        )
+
+        c = Client()
+        c.force_login(self.admin_user)
+        res = c.get(reverse('security_logs'))
+        self.assertEqual(res.status_code, 200)
+
+        self.assertNotContains(res, '<th>IP Address</th>')
+        self.assertNotContains(res, '203.0.113.42')
+        self.assertNotContains(res, '198.51.100.77')
+        self.assertContains(res, 'Student logged in cleanly.')
+
+        # Database ip_address fields remain preserved untouched
+        audit.refresh_from_db()
+        sec_log.refresh_from_db()
+        self.assertEqual(audit.ip_address, '203.0.113.42')
+        self.assertEqual(sec_log.ip_address, '198.51.100.77')
+
+    def test_02_historical_ip_details_sanitized_on_display_without_modifying_db_records(self):
+        from quiz.views import _strip_ip_from_audit_details
+
+        historical_cases = [
+            (
+                'Rejected duplicate Student login from IP 192.168.10.25 while an active session already exists.',
+                'Rejected duplicate Student login while an active session already exists.',
+                '192.168.10.25',
+            ),
+            (
+                'Device authorization completed. Authority transferred to Device B (IP 2001:db8::42).',
+                'Device authorization completed. Authority transferred to Device B.',
+                '2001:db8::42',
+            ),
+            (
+                'Device authorization denied by active session for login attempt from IP 10.20.30.40.',
+                'Device authorization denied by active session for login attempt.',
+                '10.20.30.40',
+            ),
+            (
+                'Device authorization approved by active session. Transferring authority to Device B (IP ::1).',
+                'Device authorization approved by active session. Transferring authority to Device B.',
+                '::1',
+            ),
+        ]
+
+        created_records = []
+        for raw_details, expected_clean, ip_token in historical_cases:
+            self.assertEqual(_strip_ip_from_audit_details(raw_details), expected_clean)
+            rec = AuditLog.objects.create(
+                actor=self.student_user,
+                actor_username=self.student_user.username,
+                action='CONCURRENT_LOGIN_BLOCKED',
+                ip_address='192.0.2.99',
+                status='BLOCKED',
+                details=raw_details,
+            )
+            created_records.append((rec, raw_details, expected_clean, ip_token))
+
+        # Unrelated log details (scores, timestamps, DSA hex, versions) must not be altered
+        safe_details = [
+            'Quiz completed (Normal submit). Score: 3.0/3 (100.0%).',
+            "Exam attempt started for 'Midterm'. Deadline: 2026-12-03 18:30:00+00:00.",
+            'DSA v2 signature generated: 9f8e7d6c5b4a3210...',
+            "Instructor 'ada' was approved by administrator 'admin'.",
+        ]
+        for msg in safe_details:
+            self.assertEqual(_strip_ip_from_audit_details(msg), msg)
+
+        c = Client()
+        c.force_login(self.admin_user)
+        res = c.get(reverse('security_logs'))
+        self.assertEqual(res.status_code, 200)
+
+        for rec, raw_details, expected_clean, ip_token in created_records:
+            self.assertNotContains(res, ip_token)
+            self.assertNotContains(res, '192.0.2.99')
+            self.assertContains(res, expected_clean[:60])
+
+            # Stored DB record remains completely unmodified
+            rec.refresh_from_db()
+            self.assertEqual(rec.details, raw_details)
+            self.assertEqual(rec.ip_address, '192.0.2.99')
+
+    def test_03_new_audit_messages_do_not_embed_ip_addresses_while_preserving_ip_field(self):
+        # Trigger a duplicate Student login rejection (which writes CONCURRENT_LOGIN_BLOCKED)
+        c1 = Client(REMOTE_ADDR='203.0.113.10')
+        r1 = c1.post(reverse('login'), {'username': self.student_user.username, 'password': self.password})
+        self.assertRedirects(r1, reverse('student_dashboard'))
+
+        c2 = Client(REMOTE_ADDR='203.0.113.88')
+        c2.post(reverse('login'), {'username': self.student_user.username, 'password': self.password})
+
+        blocked_log = AuditLog.objects.filter(
+            actor=self.student_user,
+            action='CONCURRENT_LOGIN_BLOCKED',
+        ).order_by('-timestamp').first()
+        self.assertIsNotNone(blocked_log)
+        self.assertEqual(blocked_log.ip_address, '203.0.113.88')
+        self.assertNotIn('203.0.113.88', blocked_log.details)
+        self.assertNotIn('from IP', blocked_log.details)
+
+        # Trigger DeviceAuthorizationRequest denial on an instructor/admin or student active session
+        auth_req = DeviceAuthorizationRequest.objects.create(
+            user=self.student_user,
+            requesting_session_key='req-sess-key-001',
+            requesting_device_id='dev-b-001',
+            requesting_ip='198.51.100.55',
+            status='PENDING',
+            expires_at=timezone.now() + timedelta(minutes=5),
+        )
+        deny_res = c1.post(
+            reverse('respond_device_request'),
+            {'request_id': auth_req.id, 'decision': 'deny'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(deny_res.status_code, 200)
+
+        denied_log = AuditLog.objects.filter(
+            actor=self.student_user,
+            action='DEVICE_AUTHORIZATION_DENIED',
+        ).order_by('-timestamp').first()
+        self.assertIsNotNone(denied_log)
+        self.assertNotIn('198.51.100.55', denied_log.details)
+        self.assertNotIn('from IP', denied_log.details)
+
+    def test_04_timestamps_display_in_philippine_time_with_date_rollover_and_utc_db_storage(self):
+        from datetime import datetime, timezone as dt_timezone
+        from django.conf import settings
+
+        # Global settings remain UTC with USE_TZ=True
+        self.assertEqual(settings.TIME_ZONE, 'UTC')
+        self.assertTrue(settings.USE_TZ)
+
+        # Same-day UTC -> Asia/Manila: 2026-06-15 06:15:30 UTC => 2026-06-15 14:15:30 PHT
+        utc_morning = datetime(2026, 6, 15, 6, 15, 30, tzinfo=dt_timezone.utc)
+        # Date rollover UTC -> Asia/Manila: 2026-06-15 18:30:00 UTC => 2026-06-16 02:30:00 PHT
+        utc_rollover = datetime(2026, 6, 15, 18, 30, 0, tzinfo=dt_timezone.utc)
+
+        audit_morning = AuditLog.objects.create(
+            actor=self.student_user,
+            actor_username=self.student_user.username,
+            action='LOGIN_SUCCESS',
+            status='SUCCESS',
+            details='Morning login check.',
+        )
+        audit_rollover = AuditLog.objects.create(
+            actor=self.student_user,
+            actor_username=self.student_user.username,
+            action='LOGOUT',
+            status='SUCCESS',
+            details='Late evening logout rollover check.',
+        )
+        sec_rollover = SecurityLog.objects.create(
+            username_attempted=self.student_user.username,
+            ip_address='127.0.0.1',
+            is_success=True,
+            action='LOGIN_SUCCESS',
+        )
+
+        # Pin exact UTC timestamps in DB (auto_now_add ignores initial kwarg)
+        AuditLog.objects.filter(pk=audit_morning.pk).update(timestamp=utc_morning)
+        AuditLog.objects.filter(pk=audit_rollover.pk).update(timestamp=utc_rollover)
+        SecurityLog.objects.filter(pk=sec_rollover.pk).update(timestamp=utc_rollover)
+
+        c = Client()
+        c.force_login(self.admin_user)
+        res = c.get(reverse('security_logs'))
+        self.assertEqual(res.status_code, 200)
+
+        # Headings clearly state Timestamp (Philippine Time)
+        self.assertContains(res, '<th>Timestamp (Philippine Time)</th>', count=2)
+        self.assertNotContains(res, 'Timestamp (UTC)')
+
+        # Displayed timestamps are converted to Asia/Manila (including next-day rollover)
+        self.assertContains(res, '2026-06-15 14:15:30')
+        self.assertContains(res, '2026-06-16 02:30:00', count=2)  # once in AuditLog, once in SecurityLog
+        self.assertNotContains(res, '2026-06-15 06:15:30')
+        self.assertNotContains(res, '2026-06-15 18:30:00')
+
+        # Underlying database timestamps remain stored unchanged in UTC
+        audit_morning.refresh_from_db()
+        audit_rollover.refresh_from_db()
+        sec_rollover.refresh_from_db()
+        self.assertEqual(audit_morning.timestamp, utc_morning)
+        self.assertEqual(audit_rollover.timestamp, utc_rollover)
+        self.assertEqual(sec_rollover.timestamp, utc_rollover)
+
+    def test_05_security_logs_access_control_preserved(self):
+        # Anonymous redirected to login
+        anon_res = Client().get(reverse('security_logs'))
+        self.assertEqual(anon_res.status_code, 302)
+        self.assertIn(reverse('login'), anon_res.url)
+
+        # Student and approved instructor denied with 403
+        for user in (self.student_user, self.instructor_user):
+            c = Client()
+            c.force_login(user)
+            res = c.get(reverse('security_logs'))
+            self.assertEqual(res.status_code, 403)
+
+        # Administrator permitted with 200
+        c_admin = Client()
+        c_admin.force_login(self.admin_user)
+        self.assertEqual(c_admin.get(reverse('security_logs')).status_code, 200)

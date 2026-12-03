@@ -241,6 +241,7 @@
                         <a href="{% url 'student_profile' %}">My Profile</a>
                     {% elif group.name == "Instructor" %}
                         <a href="{% url 'instructor_dashboard' %}">Instructor Dashboard</a>
+                        <a href="{% url 'instructor_my_students' %}">My Students</a>
                     {% elif group.name == "Administrator" %}
                         <a href="{% url 'admin:index' %}">Admin Console</a>
                         <a href="{% url 'security_logs' %}">Security Logs</a>

@@ -36,7 +36,7 @@
         </div>
 
         <div style="display: flex; gap: 20px; flex-wrap: wrap; font-size: 12px; color: #666; align-items: center;">
-            <div><strong style="color: #003366;">Sequential Navigation:</strong> Once moving forward, previously answered questions lock.</div>
+            <div><strong style="color: #003366;">Flexible Review:</strong> You can answer and revise any question in any order before final submission.</div>
             <div><strong style="color: #003366;">Deadline:</strong> {{ quiz.deadline|date:"M d, Y h:i A" }}</div>
             <div id="autosave-status" style="margin-left: auto; font-weight: bold; color: #27ae60;"></div>
         </div>
@@ -52,20 +52,13 @@
         {% csrf_token %}
 
         {% for q_item in questions_with_status %}
-        {% with question=q_item.question is_locked=q_item.is_locked saved_answer=q_item.saved_answer %}
-        <div id="question-container-{{ question.id }}" class="question-container" data-question-id="{{ question.id }}" data-question-index="{{ forloop.counter0 }}" data-locked="{% if is_locked %}true{% else %}false{% endif %}" style="background: #ffffff; border: 1px solid {% if is_locked %}#e2e8f0{% else %}#003366{% endif %}; border-radius: 8px; padding: 22px; margin-bottom: 20px; box-shadow: 0 2px 4px rgba(0,0,0,0.04);">
-            {% if is_locked %}
-                <input type="hidden" name="question_{{ question.id }}" value="{{ saved_answer }}" data-locked-hidden="{{ question.id }}">
-                <input type="hidden" name="lock_question_ids" value="{{ question.id }}" data-lock-id-input="{{ question.id }}">
-            {% endif %}
+        {% with question=q_item.question saved_answer=q_item.saved_answer %}
+        <div id="question-container-{{ question.id }}" class="question-container" data-question-id="{{ question.id }}" data-question-index="{{ forloop.counter0 }}" style="background: #ffffff; border: 1px solid #003366; border-radius: 8px; padding: 22px; margin-bottom: 20px; box-shadow: 0 2px 4px rgba(0,0,0,0.04);">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid #f0f4f8; padding-bottom: 8px;">
                 <span style="font-weight: bold; color: #003366; font-size: 15px;">
                     Question {{ forloop.counter }} of {{ total_questions }}
                 </span>
                 <div id="question-status-{{ question.id }}">
-                    {% if is_locked %}
-                        <span class="badge badge-warning" data-lock-badge="{{ question.id }}" style="margin-right: 6px;">🔒 Locked</span>
-                    {% endif %}
                     <span style="background-color: #f0f4f8; color: #003366; font-size: 11px; font-weight: bold; padding: 3px 8px; border-radius: 4px; border: 1px solid #d9e2ec;">
                         {% if question.question_type == 'MCQ' %}Multiple Choice{% elif question.question_type == 'TF' %}True / False{% else %}Identification{% endif %}
                     </span>
@@ -79,22 +72,22 @@
             {% if question.question_type == 'MCQ' %}
                 <div style="display: flex; flex-direction: column; gap: 8px;">
                     <label style="display: flex; align-items: center; padding: 10px 14px; border: 1px solid #e2e8f0; border-radius: 6px; cursor: pointer;">
-                        <input type="radio" name="question_{{ question.id }}" value="A" {% if saved_answer == 'A' %}checked{% endif %} {% if is_locked %}disabled{% endif %} style="margin-right: 12px; transform: scale(1.2);">
+                        <input type="radio" name="question_{{ question.id }}" value="A" {% if saved_answer == 'A' %}checked{% endif %} style="margin-right: 12px; transform: scale(1.2);">
                         <strong style="color: #003366; margin-right: 8px;">A.</strong> {{ question.option_a }}
                     </label>
 
                     <label style="display: flex; align-items: center; padding: 10px 14px; border: 1px solid #e2e8f0; border-radius: 6px; cursor: pointer;">
-                        <input type="radio" name="question_{{ question.id }}" value="B" {% if saved_answer == 'B' %}checked{% endif %} {% if is_locked %}disabled{% endif %} style="margin-right: 12px; transform: scale(1.2);">
+                        <input type="radio" name="question_{{ question.id }}" value="B" {% if saved_answer == 'B' %}checked{% endif %} style="margin-right: 12px; transform: scale(1.2);">
                         <strong style="color: #003366; margin-right: 8px;">B.</strong> {{ question.option_b }}
                     </label>
 
                     <label style="display: flex; align-items: center; padding: 10px 14px; border: 1px solid #e2e8f0; border-radius: 6px; cursor: pointer;">
-                        <input type="radio" name="question_{{ question.id }}" value="C" {% if saved_answer == 'C' %}checked{% endif %} {% if is_locked %}disabled{% endif %} style="margin-right: 12px; transform: scale(1.2);">
+                        <input type="radio" name="question_{{ question.id }}" value="C" {% if saved_answer == 'C' %}checked{% endif %} style="margin-right: 12px; transform: scale(1.2);">
                         <strong style="color: #003366; margin-right: 8px;">C.</strong> {{ question.option_c }}
                     </label>
 
                     <label style="display: flex; align-items: center; padding: 10px 14px; border: 1px solid #e2e8f0; border-radius: 6px; cursor: pointer;">
-                        <input type="radio" name="question_{{ question.id }}" value="D" {% if saved_answer == 'D' %}checked{% endif %} {% if is_locked %}disabled{% endif %} style="margin-right: 12px; transform: scale(1.2);">
+                        <input type="radio" name="question_{{ question.id }}" value="D" {% if saved_answer == 'D' %}checked{% endif %} style="margin-right: 12px; transform: scale(1.2);">
                         <strong style="color: #003366; margin-right: 8px;">D.</strong> {{ question.option_d }}
                     </label>
                 </div>
@@ -102,12 +95,12 @@
             {% elif question.question_type == 'TF' %}
                 <div style="display: flex; gap: 20px;">
                     <label style="flex: 1; display: flex; align-items: center; padding: 12px 16px; border: 1px solid #e2e8f0; border-radius: 6px; cursor: pointer;">
-                        <input type="radio" name="question_{{ question.id }}" value="True" {% if saved_answer == 'True' %}checked{% endif %} {% if is_locked %}disabled{% endif %} style="margin-right: 12px; transform: scale(1.2);">
+                        <input type="radio" name="question_{{ question.id }}" value="True" {% if saved_answer == 'True' %}checked{% endif %} style="margin-right: 12px; transform: scale(1.2);">
                         <strong style="color: #003366;">True</strong>
                     </label>
 
                     <label style="flex: 1; display: flex; align-items: center; padding: 12px 16px; border: 1px solid #e2e8f0; border-radius: 6px; cursor: pointer;">
-                        <input type="radio" name="question_{{ question.id }}" value="False" {% if saved_answer == 'False' %}checked{% endif %} {% if is_locked %}disabled{% endif %} style="margin-right: 12px; transform: scale(1.2);">
+                        <input type="radio" name="question_{{ question.id }}" value="False" {% if saved_answer == 'False' %}checked{% endif %} style="margin-right: 12px; transform: scale(1.2);">
                         <strong style="color: #003366;">False</strong>
                     </label>
                 </div>
@@ -122,7 +115,6 @@
                            name="question_{{ question.id }}"
                            value="{{ saved_answer }}"
                            maxlength="200"
-                           {% if is_locked %}disabled{% endif %}
                            placeholder="Enter answer (case-insensitive)..."
                            autocomplete="off"
                            style="width: 100%; padding: 10px 14px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 15px; box-sizing: border-box;">
@@ -297,15 +289,6 @@
                     return;
                 }
 
-                if (data && Array.isArray(data.locked_question_ids)) {
-                    for (var k = 0; k < data.locked_question_ids.length; k++) {
-                        var lockedContainer = document.getElementById('question-container-' + data.locked_question_ids[k]);
-                        if (lockedContainer) {
-                            lockQuestionContainer(lockedContainer);
-                        }
-                    }
-                }
-
                 if (autosaveStatus && data && data.status === 'saved') {
                     autosaveStatus.style.color = '#27ae60';
                     autosaveStatus.textContent = 'Draft answers saved';
@@ -326,114 +309,14 @@
         });
     }
 
-    function getQuestionAnswerValue(container) {
-        if (!container) return '';
-        var checkedRadio = container.querySelector('input[type="radio"]:checked');
-        if (checkedRadio) {
-            return (checkedRadio.value || '').trim();
-        }
-        var textInput = container.querySelector('input[type="text"]');
-        if (textInput) {
-            return (textInput.value || '').trim();
-        }
-        var hiddenAns = container.querySelector('input[data-locked-hidden]');
-        if (hiddenAns) {
-            return (hiddenAns.value || '').trim();
-        }
-        return '';
-    }
-
-    function lockQuestionContainer(container) {
-        if (!container || container.getAttribute('data-locked') === 'true') return false;
-        var qid = container.getAttribute('data-question-id');
-        var answerVal = getQuestionAnswerValue(container);
-        if (!qid || !answerVal) return false;
-
-        container.setAttribute('data-locked', 'true');
-        container.style.borderColor = '#e2e8f0';
-
-        // Preserve answer value and lock ID in hidden inputs before disabling controls
-        var hiddenAns = container.querySelector('input[data-locked-hidden="' + qid + '"]');
-        if (!hiddenAns) {
-            hiddenAns = document.createElement('input');
-            hiddenAns.type = 'hidden';
-            hiddenAns.name = 'question_' + qid;
-            hiddenAns.setAttribute('data-locked-hidden', qid);
-            container.appendChild(hiddenAns);
-        }
-        hiddenAns.value = answerVal;
-
-        var lockInput = container.querySelector('input[data-lock-id-input="' + qid + '"]');
-        if (!lockInput) {
-            lockInput = document.createElement('input');
-            lockInput.type = 'hidden';
-            lockInput.name = 'lock_question_ids';
-            lockInput.value = qid;
-            lockInput.setAttribute('data-lock-id-input', qid);
-            container.appendChild(lockInput);
-        }
-
-        var inputs = container.querySelectorAll('input[type="radio"], input[type="text"]');
-        for (var i = 0; i < inputs.length; i++) {
-            inputs[i].disabled = true;
-        }
-
-        var statusBox = document.getElementById('question-status-' + qid);
-        if (statusBox && !statusBox.querySelector('[data-lock-badge="' + qid + '"]')) {
-            var badge = document.createElement('span');
-            badge.className = 'badge badge-warning';
-            badge.setAttribute('data-lock-badge', qid);
-            badge.style.marginRight = '6px';
-            badge.textContent = '🔒 Locked';
-            statusBox.insertBefore(badge, statusBox.firstChild);
-        }
-        return true;
-    }
-
-    function lockPriorAnsweredQuestions(activeContainer) {
-        if (!activeContainer) return false;
-        var activeIndex = parseInt(activeContainer.getAttribute('data-question-index') || '-1', 10);
-        if (isNaN(activeIndex) || activeIndex <= 0) return false;
-
-        var allContainers = quizForm.querySelectorAll('.question-container');
-        var anyLocked = false;
-        for (var i = 0; i < allContainers.length; i++) {
-            var c = allContainers[i];
-            var idx = parseInt(c.getAttribute('data-question-index') || '-1', 10);
-            if (!isNaN(idx) && idx >= 0 && idx < activeIndex) {
-                if (lockQuestionContainer(c)) {
-                    anyLocked = true;
-                }
-            }
-        }
-        return anyLocked;
-    }
-
-    quizForm.addEventListener('focusin', function(e) {
+    quizForm.addEventListener('change', function() {
         if (isSubmitting || sessionExpired) return;
-        var container = e.target && e.target.closest ? e.target.closest('.question-container') : null;
-        if (container && lockPriorAnsweredQuestions(container)) {
-            if (autosaveTimer) clearTimeout(autosaveTimer);
-            autosaveTimer = setTimeout(triggerAutosave, 150);
-        }
-    });
-
-    quizForm.addEventListener('change', function(e) {
-        if (isSubmitting || sessionExpired) return;
-        var container = e.target && e.target.closest ? e.target.closest('.question-container') : null;
-        if (container) {
-            lockPriorAnsweredQuestions(container);
-        }
         if (autosaveTimer) clearTimeout(autosaveTimer);
         autosaveTimer = setTimeout(triggerAutosave, 300);
     });
 
     quizForm.addEventListener('input', function(e) {
         if (isSubmitting || sessionExpired) return;
-        var container = e.target && e.target.closest ? e.target.closest('.question-container') : null;
-        if (container) {
-            lockPriorAnsweredQuestions(container);
-        }
         if (e.target && e.target.type === 'text') {
             if (autosaveTimer) clearTimeout(autosaveTimer);
             autosaveTimer = setTimeout(triggerAutosave, 1200);

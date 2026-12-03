@@ -1,7 +1,10 @@
 import csv
+import ipaddress
 import json
 import random
+import re
 import datetime
+from urllib.parse import urlencode
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.contrib.auth import login, logout, authenticate
@@ -292,7 +295,7 @@ def _reject_duplicate_student_login(request, form, user, ip, device_id):
         ip_address=ip,
         device_id=device_id,
         status='BLOCKED',
-        details=f"Rejected duplicate Student login from IP {ip} while an active session already exists."
+        details="Rejected duplicate Student login while an active session already exists."
     )
     notify_suspicious_security_event(
         user=user,
@@ -625,7 +628,7 @@ def check_approval_status(request):
                 ip_address=auth_req.requesting_ip,
                 device_id=device_id,
                 status='TRANSFERRED',
-                details=f"Device authorization completed. Authority transferred to Device B (IP {auth_req.requesting_ip})."
+                details="Device authorization completed. Authority transferred to Device B."
             )
             AuditLog.objects.create(
                 actor=user,
@@ -634,7 +637,7 @@ def check_approval_status(request):
                 ip_address=auth_req.requesting_ip,
                 device_id=device_id,
                 status='CONFIRMED',
-                details=f"Device authorization completed. Device B (IP {auth_req.requesting_ip}) is now the active session authority."
+                details="Device authorization completed. Device B is now the active session authority."
             )
             AuditLog.objects.create(
                 actor=user,
@@ -803,7 +806,7 @@ def respond_device_request(request):
                 ip_address=ip,
                 device_id=active_session.device_id or '',
                 status='APPROVED',
-                details=f"Device authorization approved by active session. Transferring authority to Device B (IP {auth_req.requesting_ip})."
+                details="Device authorization approved by active session. Transferring authority to Device B."
             )
             AuditLog.objects.create(
                 actor=request.user,
@@ -812,7 +815,7 @@ def respond_device_request(request):
                 ip_address=ip,
                 device_id=active_session.device_id or '',
                 status='APPROVED',
-                details=f"Device authorization approved by active session. Transferring authority to Device B (IP {auth_req.requesting_ip})."
+                details="Device authorization approved by active session. Transferring authority to Device B."
             )
             SecurityLog.objects.create(
                 username_attempted=request.user.username,
@@ -851,7 +854,7 @@ def respond_device_request(request):
                 ip_address=ip,
                 device_id=active_session.device_id or '',
                 status='DENIED',
-                details=f"Device authorization denied by active session for login attempt from IP {auth_req.requesting_ip}."
+                details="Device authorization denied by active session for new login attempt."
             )
             AuditLog.objects.create(
                 actor=request.user,
@@ -860,7 +863,7 @@ def respond_device_request(request):
                 ip_address=ip,
                 device_id=active_session.device_id or '',
                 status='DENIED',
-                details=f"Device authorization denied by active session for login attempt from IP {auth_req.requesting_ip}."
+                details="Device authorization denied by active session for new login attempt."
             )
             SecurityLog.objects.create(
                 username_attempted=request.user.username,
@@ -1349,7 +1352,6 @@ def take_quiz(request, quiz_id):
             if remaining_seconds <= 0:
                 return _finalize_quiz_submission(request, quiz, attempt, is_timeout=True)
 
-            prev_locked = {str(qid) for qid in (attempt.locked_question_ids or [])}
             try:
                 attempt.save_answers_from_post(request.POST)
             except ValidationError as exc:
@@ -1357,21 +1359,6 @@ def take_quiz(request, quiz_id):
                 messages.error(request, err_msg)
                 request.session.pop(rendered_key, None)
                 return redirect('take_quiz', quiz_id=quiz.id)
-
-            newly_locked = [
-                str(qid) for qid in (attempt.locked_question_ids or [])
-                if str(qid) not in prev_locked
-            ]
-            if newly_locked:
-                AuditLog.objects.create(
-                    actor=request.user,
-                    actor_username=request.user.username,
-                    action='ANSWER_SAVED_LOCKED',
-                    ip_address=ip,
-                    quiz=quiz,
-                    status='LOCKED',
-                    details=f"Locked question ID(s): {', '.join(newly_locked)}.",
-                )
 
             action = request.POST.get('action', 'submit_all')
             if action == 'submit_all' or action == 'submit':
@@ -1422,14 +1409,12 @@ def take_quiz(request, quiz_id):
     if not ordered_questions:
         ordered_questions = list(quiz.questions.all())
 
-    locked_set = {str(qid) for qid in (attempt.locked_question_ids or [])}
     questions_with_status = []
     for q in ordered_questions:
-        is_locked = str(q.id) in locked_set
         saved_ans = attempt.saved_answers.get(str(q.id), '')
         questions_with_status.append({
             'question': q,
-            'is_locked': is_locked,
+            'is_locked': False,
             'saved_answer': saved_ans,
         })
 
@@ -1505,36 +1490,19 @@ def save_quiz_progress(request, quiz_id):
         if attempt.deadline and now > attempt.deadline:
             return JsonResponse({'status': 'error', 'message': 'Attempt timer has expired.'}, status=400)
 
-        prev_locked = {str(qid) for qid in (attempt.locked_question_ids or [])}
         try:
             attempt.save_answers_from_post(request.POST)
         except ValidationError as exc:
             err_msg = exc.messages[0] if getattr(exc, 'messages', None) else 'Invalid answer submission.'
             return JsonResponse({'status': 'error', 'message': err_msg}, status=400)
 
-        newly_locked = [
-            str(qid) for qid in (attempt.locked_question_ids or [])
-            if str(qid) not in prev_locked
-        ]
-        if newly_locked:
-            AuditLog.objects.create(
-                actor=request.user,
-                actor_username=request.user.username,
-                action='ANSWER_SAVED_LOCKED',
-                ip_address=get_client_ip(request),
-                quiz=quiz,
-                status='LOCKED',
-                details=f"Locked question ID(s): {', '.join(newly_locked)}.",
-            )
-
         saved_count = len(attempt.saved_answers or {})
-        locked_ids = [str(qid) for qid in (attempt.locked_question_ids or [])]
         current_idx = attempt.current_question_index
 
     return JsonResponse({
         'status': 'saved',
         'saved_count': saved_count,
-        'locked_question_ids': locked_ids,
+        'locked_question_ids': [],
         'current_question_index': current_idx,
     })
 
@@ -1833,6 +1801,301 @@ def _filter_authorized_quiz_submissions(quiz, submissions_qs):
             student__student_profile__section__in=active_sections,
         )
     return submissions_qs.distinct()
+
+
+_CSV_FORMULA_PREFIXES = ('=', '+', '-', '@', '\t', '\r')
+
+
+def _sanitize_csv_cell(value):
+    """
+    Protects exported CSV cells against spreadsheet formula injection
+    (Excel, LibreOffice Calc, Google Sheets) by prefixing cells starting
+    with formula triggers (=, +, -, @) or leading control characters
+    (even when preceded by whitespace such as spaces, tabs, CR, or LF)
+    with a single quote.
+    """
+    if value is None:
+        return ''
+    text = str(value)
+    stripped = text.lstrip()
+    if text.startswith(_CSV_FORMULA_PREFIXES) or stripped.startswith(('=', '+', '-', '@')):
+        return f"'{text}"
+    return text
+
+
+def _sanitize_filename_segment(value, fallback='all'):
+    cleaned = re.sub(r'[^A-Za-z0-9_-]+', '_', str(value or '').strip()).strip('_')
+    return cleaned[:48] if cleaned else fallback
+
+
+def _build_instructor_student_directory(user, subject_param='', section_param='', query=''):
+    """
+    Builds the authorized, filtered, Subject -> Section grouped student directory
+    for an approved instructor. Reused by both the HTML My Students page and the
+    CSV export endpoint so both enforce identical server-side permissions and filters.
+    """
+    assigned_subjects = _get_instructor_assigned_subjects(user)
+    available_subjects = list(assigned_subjects)
+    assigned_subjects_by_id = {subj.id: subj for subj in available_subjects}
+
+    base_students_qs = (
+        StudentProfile.objects.filter(
+            enrolled_subjects__in=assigned_subjects,
+            user__is_active=True,
+            user__groups__name='Student',
+        )
+        .select_related('user', 'section')
+        .prefetch_related('enrolled_subjects')
+        .distinct()
+    )
+
+    available_sections = list(
+        Section.objects.filter(students__in=base_students_qs)
+        .distinct()
+        .order_by('name', 'academic_year')
+    )
+    available_sections_by_id = {sec.id: sec for sec in available_sections}
+    has_unassigned_section = base_students_qs.filter(section__isnull=True).exists()
+    total_authorized_students = base_students_qs.count()
+
+    # Validate subject filter strictly against the instructor's assigned subjects
+    raw_subject = (subject_param or '').strip()
+    selected_subject = None
+    selected_subject_id = ''
+    subject_filter_invalid = False
+    if raw_subject:
+        try:
+            parsed_subject_id = int(raw_subject)
+        except (TypeError, ValueError):
+            parsed_subject_id = None
+        if parsed_subject_id in assigned_subjects_by_id:
+            selected_subject = assigned_subjects_by_id[parsed_subject_id]
+            selected_subject_id = str(selected_subject.id)
+            filtered_subjects = [selected_subject]
+        else:
+            subject_filter_invalid = True
+            filtered_subjects = []
+    else:
+        filtered_subjects = available_subjects
+
+    # Validate section filter strictly against sections relevant to authorized students
+    raw_section = (section_param or '').strip()
+    selected_section = None
+    selected_section_value = ''
+    section_filter_invalid = False
+    if raw_section:
+        if raw_section.lower() == 'unassigned':
+            selected_section_value = 'unassigned'
+        else:
+            try:
+                parsed_section_id = int(raw_section)
+            except (TypeError, ValueError):
+                parsed_section_id = None
+            if parsed_section_id in available_sections_by_id:
+                selected_section = available_sections_by_id[parsed_section_id]
+                selected_section_value = str(selected_section.id)
+            else:
+                section_filter_invalid = True
+
+    search_query = (query or '').strip()
+    has_active_filters = bool(raw_subject or raw_section or search_query)
+
+    filtered_subject_ids = [subj.id for subj in filtered_subjects]
+    if not filtered_subject_ids or subject_filter_invalid or section_filter_invalid:
+        matching_students = []
+    else:
+        students_qs = (
+            StudentProfile.objects.filter(
+                enrolled_subjects__id__in=filtered_subject_ids,
+                user__is_active=True,
+                user__groups__name='Student',
+            )
+            .select_related('user', 'section')
+            .prefetch_related('enrolled_subjects')
+            .distinct()
+            .order_by('full_name', 'student_id', 'id')
+        )
+        if selected_section_value == 'unassigned':
+            students_qs = students_qs.filter(section__isnull=True)
+        elif selected_section is not None:
+            students_qs = students_qs.filter(section_id=selected_section.id)
+
+        if search_query:
+            students_qs = students_qs.filter(
+                models.Q(full_name__icontains=search_query)
+                | models.Q(student_id__icontains=search_query)
+            )
+
+        matching_students = list(students_qs)
+
+    # Index each matching student's prefetched enrolled subject IDs without extra queries
+    student_subject_ids = {
+        stu.id: {subj.id for subj in stu.enrolled_subjects.all()}
+        for stu in matching_students
+    }
+
+    subject_groups = []
+    for subj in filtered_subjects:
+        seen_profile_ids = set()
+        sections_map = {}
+
+        for stu in matching_students:
+            if subj.id not in student_subject_ids.get(stu.id, ()):
+                continue
+            if stu.id in seen_profile_ids:
+                continue
+            seen_profile_ids.add(stu.id)
+
+            sec = stu.section
+            if sec is not None:
+                sec_key = (0, sec.name.lower(), (sec.academic_year or '').lower(), sec.id)
+                sec_name = sec.name
+                academic_year = sec.academic_year or ''
+                is_active = sec.is_active
+            else:
+                sec_key = (1, '', '', 0)
+                sec_name = 'Unassigned Section'
+                academic_year = ''
+                is_active = None
+
+            if sec_key not in sections_map:
+                sections_map[sec_key] = {
+                    'section': sec,
+                    'section_name': sec_name,
+                    'academic_year': academic_year,
+                    'is_active': is_active,
+                    'students': [],
+                }
+            sections_map[sec_key]['students'].append(stu)
+
+        section_groups = []
+        for sec_key in sorted(sections_map.keys()):
+            group_data = sections_map[sec_key]
+            group_data['students'].sort(
+                key=lambda s: (s.full_name.lower(), s.student_id.lower(), s.id)
+            )
+            group_data['student_count'] = len(group_data['students'])
+            section_groups.append(group_data)
+
+        # Hide empty subjects when a search/section filter is active, or when the instructor
+        # has zero enrolled students across all assigned subjects (top-level empty state handles that).
+        if section_groups or (
+            not search_query
+            and not raw_section
+            and total_authorized_students > 0
+        ):
+            subject_groups.append({
+                'subject': subj,
+                'sections': section_groups,
+                'total_students': len(seen_profile_ids),
+            })
+
+    total_distinct_students = len({stu.id for stu in matching_students})
+    total_enrollments_shown = sum(group['total_students'] for group in subject_groups)
+
+    export_params = {}
+    if raw_subject:
+        export_params['subject'] = raw_subject
+    if raw_section:
+        export_params['section'] = raw_section
+    if search_query:
+        export_params['q'] = search_query
+
+    return {
+        'assigned_subjects': available_subjects,
+        'available_sections': available_sections,
+        'has_unassigned_section': has_unassigned_section,
+        'subject_groups': subject_groups,
+        'selected_subject': selected_subject,
+        'selected_subject_id': selected_subject_id,
+        'selected_section': selected_section,
+        'selected_section_value': selected_section_value,
+        'search_query': search_query,
+        'has_active_filters': has_active_filters,
+        'total_assigned_subjects': len(available_subjects),
+        'total_authorized_students': total_authorized_students,
+        'total_distinct_students': total_distinct_students,
+        'total_enrollments_shown': total_enrollments_shown,
+        'export_query_string': urlencode(export_params),
+    }
+
+
+@instructor_required
+def instructor_my_students(request):
+    """
+    Dedicated My Students directory for approved instructors.
+    Automatically organizes enrolled students in assigned subjects by Subject -> Section
+    with search, subject/section filters, distinct counts, and CSV export support.
+    """
+    directory = _build_instructor_student_directory(
+        user=request.user,
+        subject_param=request.GET.get('subject', ''),
+        section_param=request.GET.get('section', ''),
+        query=request.GET.get('q', ''),
+    )
+    directory['instructor_profile'] = request.user.instructor_profile
+    return render(request, 'quiz/instructor_my_students.html', directory)
+
+
+@instructor_required
+def export_instructor_students(request):
+    """
+    Exports the instructor's authorized My Students directory as a CSV file
+    (UTF-8 with BOM for Excel compatibility and formula-injection protection),
+    respecting active subject, section, and search filters.
+    """
+    directory = _build_instructor_student_directory(
+        user=request.user,
+        subject_param=request.GET.get('subject', ''),
+        section_param=request.GET.get('section', ''),
+        query=request.GET.get('q', ''),
+    )
+
+    filename_parts = ['my_students']
+    if directory['selected_subject'] is not None:
+        filename_parts.append(_sanitize_filename_segment(directory['selected_subject'].code, 'subject'))
+    if directory['selected_section_value'] == 'unassigned':
+        filename_parts.append('unassigned_section')
+    elif directory['selected_section'] is not None:
+        filename_parts.append(_sanitize_filename_segment(directory['selected_section'].name, 'section'))
+    filename = f"{'_'.join(filename_parts)}.csv"
+
+    response = HttpResponse(content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    response.write('\ufeff')  # UTF-8 BOM for Microsoft Excel
+
+    writer = csv.writer(response)
+    writer.writerow([
+        'Student Name',
+        'Student ID',
+        'Subject Code',
+        'Subject Name',
+        'Section',
+        'Academic Year',
+    ])
+
+    for subject_group in directory['subject_groups']:
+        subj = subject_group['subject']
+        for section_group in subject_group['sections']:
+            sec = section_group['section']
+            if sec is None:
+                section_label = 'Unassigned'
+                academic_year = ''
+            else:
+                section_label = sec.name if sec.is_active else f"{sec.name} (Inactive)"
+                academic_year = sec.academic_year or ''
+
+            for stu in section_group['students']:
+                writer.writerow([
+                    _sanitize_csv_cell(stu.full_name),
+                    _sanitize_csv_cell(stu.student_id),
+                    _sanitize_csv_cell(subj.code),
+                    _sanitize_csv_cell(subj.name),
+                    _sanitize_csv_cell(section_label),
+                    _sanitize_csv_cell(academic_year),
+                ])
+
+    return response
 
 
 @instructor_required
@@ -2223,6 +2486,76 @@ def instructor_submission_detail(request, submission_id):
     })
 
 
+_PAREN_IP_RE = re.compile(
+    r'\s*\(\s*IP(?:\s+address)?(?:\s*[:=](?!:)\s*|\s+)([^)\s]+)\s*\)',
+    re.IGNORECASE,
+)
+_FROM_IP_RE = re.compile(
+    r'\s+from\s+IP(?:\s+address)?(?:\s*[:=](?!:)\s*|\s+)([^\s,;()]+)',
+    re.IGNORECASE,
+)
+_LABELED_IP_RE = re.compile(
+    r'\bIP(?:\s+address)?\s*[:=](?!:)\s*([^\s,;()]+)',
+    re.IGNORECASE,
+)
+_IPV4_CANDIDATE_RE = re.compile(
+    r'\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b'
+)
+_IPV6_CANDIDATE_RE = re.compile(
+    r'(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?:%\w+)?(?![0-9A-Fa-f:])'
+)
+
+
+def _is_ip_literal_or_placeholder(token):
+    cleaned = token.strip().strip('[]')
+    if cleaned.lower() in ('none', 'unknown'):
+        return True
+    try:
+        ipaddress.ip_address(cleaned.split('%', 1)[0])
+        return True
+    except ValueError:
+        return False
+
+
+def _replace_ip_phrase_preserving_punctuation(match):
+    raw_token = match.group(1)
+    trimmed = raw_token.rstrip('.,;:')
+    trailing = raw_token[len(trimmed):]
+    if _is_ip_literal_or_placeholder(trimmed):
+        return trailing
+    return match.group(0)
+
+
+def _strip_ip_from_audit_details(details):
+    """
+    Display-only sanitizer for Administrator Security Logs that removes
+    embedded IP address references from AuditLog.details (including historical
+    records) without modifying stored database records or unrelated details.
+    """
+    if not details:
+        return ''
+    text = str(details)
+
+    text = _PAREN_IP_RE.sub(
+        lambda m: '' if _is_ip_literal_or_placeholder(m.group(1).rstrip('.,;:')) else m.group(0),
+        text,
+    )
+    text = _FROM_IP_RE.sub(_replace_ip_phrase_preserving_punctuation, text)
+    text = _LABELED_IP_RE.sub(_replace_ip_phrase_preserving_punctuation, text)
+    text = _IPV4_CANDIDATE_RE.sub(
+        lambda m: '' if _is_ip_literal_or_placeholder(m.group(0)) else m.group(0),
+        text,
+    )
+    text = _IPV6_CANDIDATE_RE.sub(
+        lambda m: '' if _is_ip_literal_or_placeholder(m.group(0)) else m.group(0),
+        text,
+    )
+
+    text = re.sub(r'\s{2,}', ' ', text)
+    text = re.sub(r'\s+([.,;:])', r'\1', text)
+    return text.strip()
+
+
 @admin_required
 def security_logs(request):
     """
@@ -2230,7 +2563,11 @@ def security_logs(request):
     Restricted strictly to system Administrators.
     Ordinary instructors and students are denied access with HTTP 403.
     """
-    audit_records = AuditLog.objects.select_related('quiz', 'actor').order_by('-timestamp')[:200]
+    audit_records = list(
+        AuditLog.objects.select_related('quiz', 'actor').order_by('-timestamp')[:200]
+    )
+    for record in audit_records:
+        record.display_details = _strip_ip_from_audit_details(record.details)
     security_records = SecurityLog.objects.order_by('-timestamp')[:200]
 
     return render(request, 'quiz/security_logs.html', {
