@@ -1,137 +1,159 @@
 {% extends 'quiz/base.html' %}
 
 {% block content %}
-<div style="max-width: 850px; margin: 0 auto;">
+<div class="page-container--narrow">
+    <div class="page-header">
+        <div>
+            <h1 class="page-header__title">Student Profile &amp; Academic Record</h1>
+            <p class="page-header__subtitle">securITquiz Verified Academic Identity</p>
+        </div>
+        <div class="page-header__actions">
+            <a href="{% url 'student_dashboard' %}" class="btn btn-secondary">
+                Back to Student Dashboard
+            </a>
+        </div>
+    </div>
 
-    <div style="background: #ffffff; border: 1px solid #e0e6ed; border-radius: 8px; padding: 25px; margin-bottom: 25px; box-shadow: 0 2px 4px rgba(0,0,0,0.04);">
-        <div style="border-bottom: 2px solid #FFD700; padding-bottom: 12px; margin-bottom: 20px;">
-            <h2 style="color: #003366; margin: 0 0 5px 0;">Student Profile & Academic Record</h2>
-            <span style="font-size: 13px; color: #666;">securITquiz Verified Academic Identity</span>
+    <!-- Academic Identity & Security Card -->
+    <section class="card" aria-labelledby="academic-identity-heading">
+        <div class="card__header">
+            <h2 id="academic-identity-heading" class="card__title">Academic Identity</h2>
         </div>
 
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin-bottom: 20px;">
-            <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 14px;">
-                <div style="font-size: 11px; font-weight: bold; color: #555; text-transform: uppercase;">Full Name</div>
-                <div style="font-size: 18px; font-weight: bold; color: #003366; margin-top: 4px;">{{ profile.full_name }}</div>
+        <div class="identity-grid">
+            <div class="identity-tile">
+                <div class="identity-tile__label">Full Name</div>
+                <div class="identity-tile__value">{{ profile.full_name }}</div>
             </div>
 
-            <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 14px;">
-                <div style="font-size: 11px; font-weight: bold; color: #555; text-transform: uppercase;">Student ID</div>
-                <div style="font-size: 18px; font-weight: bold; color: #003366; margin-top: 4px;">{{ profile.student_id }}</div>
+            <div class="identity-tile">
+                <div class="identity-tile__label">Student ID</div>
+                <div class="identity-tile__value">{{ profile.student_id }}</div>
             </div>
 
-            <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 14px;">
-                <div style="font-size: 11px; font-weight: bold; color: #555; text-transform: uppercase;">Username & Email</div>
-                <div style="font-size: 14px; font-weight: bold; color: #003366; margin-top: 4px;">
-                    @{{ profile.user.username }}<br>
-                    <span style="font-size: 12px; color: #666; font-weight: normal;">{{ profile.user.email }}</span>
-                </div>
+            <div class="identity-tile">
+                <div class="identity-tile__label">Username &amp; Email</div>
+                <div class="identity-tile__value">@{{ profile.user.username }}</div>
+                <div class="identity-tile__sub">{{ profile.user.email }}</div>
             </div>
 
-            <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 14px;">
-                <div style="font-size: 11px; font-weight: bold; color: #555; text-transform: uppercase;">Section (Cohort)</div>
-                <div style="font-size: 16px; font-weight: bold; color: #003366; margin-top: 4px;">
+            <div class="identity-tile">
+                <div class="identity-tile__label">Section (Cohort)</div>
+                <div class="identity-tile__value">
                     {% if profile.section %}{{ profile.section }}{% else %}Unassigned{% endif %}
                 </div>
             </div>
         </div>
 
-        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 14px; margin-bottom: 15px;">
-            <div style="font-size: 11px; font-weight: bold; color: #555; text-transform: uppercase; margin-bottom: 6px;">Enrolled Subjects</div>
+        <div class="subpanel profile-subjects-box">
+            <div class="profile-subjects-box__label">Enrolled Subjects</div>
             {% if enrolled_subjects %}
-                <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                <div class="context-bar__tags">
                     {% for subj in enrolled_subjects %}
-                        <span class="badge badge-info">{{ subj.code }} &mdash; {{ subj.name }}</span>
+                        <span class="badge badge-info">{{ subj.code }} - {{ subj.name }}</span>
                     {% endfor %}
                 </div>
             {% else %}
-                <span style="font-size: 13px; color: #666;">No subjects currently enrolled.</span>
+                <span class="text-muted">No subjects currently enrolled.</span>
             {% endif %}
         </div>
 
-        <!-- Account Security Status (Part 9) -->
-        <div style="background: #eef5fc; border: 1px solid #c9ddf0; border-radius: 6px; padding: 16px; margin-top: 15px;">
-            <h4 style="margin: 0 0 8px 0; color: #003366; font-size: 14px;">🛡️ Account Security & Session Status</h4>
-            <div style="font-size: 13px; color: #444; line-height: 1.6;">
-                <div><strong>Single Active Session:</strong> <span class="badge badge-success">ACTIVE & ENFORCED</span></div>
+        <!-- Account Security Status -->
+        <div class="subpanel subpanel--info security-status-panel">
+            <h3 class="security-status-panel__title">Account Security &amp; Session Status</h3>
+            <div class="security-status-list">
+                <div class="security-status-row">
+                    <span class="security-status-row__label">Single Active Session:</span>
+                    <span class="badge badge-success">ACTIVE &amp; ENFORCED</span>
+                </div>
                 {% if active_session %}
-                    <div><strong>Current Device IP:</strong> <code>{{ active_session.ip_address|default:"127.0.0.1" }}</code></div>
-                    <div><strong>Last Authenticated Activity:</strong> {{ active_session.last_activity|date:"M d, Y H:i:s" }} UTC</div>
+                    <div class="security-status-row">
+                        <span class="security-status-row__label">Current Device IP:</span>
+                        <code>{{ active_session.ip_address|default:"127.0.0.1" }}</code>
+                    </div>
+                    <div class="security-status-row">
+                        <span class="security-status-row__label">Last Authenticated Activity:</span>
+                        <span>{{ active_session.last_activity|date:"M d, Y H:i:s" }} UTC</span>
+                    </div>
                 {% endif %}
-                <div><strong>Inactivity Auto-Logout Window:</strong> 30 minutes</div>
+                <div class="security-status-row">
+                    <span class="security-status-row__label">Inactivity Auto-Logout Window:</span>
+                    <span>30 minutes</span>
+                </div>
             </div>
         </div>
-    </div>
+    </section>
 
     <!-- Completed Quizzes Table -->
-    <div style="background: #ffffff; border: 1px solid #e0e6ed; border-radius: 8px; padding: 22px; box-shadow: 0 2px 4px rgba(0,0,0,0.04);">
-        <h3 style="color: #003366; margin: 0 0 15px 0; font-size: 17px; border-bottom: 1px solid #f0f4f8; padding-bottom: 8px;">
-            Completed Quizzes & Examination History
-        </h3>
+    <section class="card" aria-labelledby="exam-history-heading">
+        <div class="card__header card__header--navy">
+            <h2 id="exam-history-heading" class="card__title">Completed Quizzes &amp; Examination History</h2>
+        </div>
 
-        <table>
-            <thead>
-                <tr>
-                    <th>Quiz Title</th>
-                    <th>Date Taken</th>
-                    <th>Score</th>
-                    <th>Pass / Fail</th>
-                    <th>Results Status</th>
-                    <th>Action</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for sub in submissions %}
-                <tr>
-                    <td><strong>{{ sub.quiz.title }}</strong></td>
-                    <td style="font-size: 13px; color: #555;">{{ sub.submitted_at|date:"M d, Y h:i A" }}</td>
-                    <td>
-                        {% if sub.quiz.results_released %}
-                            <strong>{{ sub.score|floatformat:0 }}</strong> ({{ sub.percentage }}%)
-                        {% else %}
-                            <span style="color: #777; font-size: 12px;">Withheld</span>
-                        {% endif %}
-                    </td>
-                    <td>
-                        {% if sub.quiz.results_released %}
-                            {% if sub.is_passed %}
-                                <span class="badge badge-success">PASSED</span>
+        <div class="table-responsive">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Quiz Title</th>
+                        <th>Date Taken</th>
+                        <th>Score</th>
+                        <th>Pass / Fail</th>
+                        <th>Results Status</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for sub in submissions %}
+                    <tr>
+                        <td><strong>{{ sub.quiz.title }}</strong></td>
+                        <td class="text-nowrap text-muted">{{ sub.submitted_at|date:"M d, Y h:i A" }}</td>
+                        <td class="text-nowrap">
+                            {% if sub.quiz.results_released %}
+                                <strong>{{ sub.score|floatformat:0 }}</strong> ({{ sub.percentage }}%)
                             {% else %}
-                                <span class="badge badge-danger">FAILED</span>
+                                <span class="text-muted">Withheld</span>
                             {% endif %}
-                        {% else %}
-                            <span class="badge badge-warning">PENDING</span>
-                        {% endif %}
-                    </td>
-                    <td>
-                        {% if sub.quiz.results_released %}
-                            <span class="badge badge-info">RELEASED</span>
-                        {% else %}
-                            <span class="badge badge-warning">HELD</span>
-                        {% endif %}
-                    </td>
-                    <td>
-                        <a href="{% url 'quiz_result' sub.id %}" class="btn" style="padding: 4px 8px; font-size: 11px;">
-                            View Details
-                        </a>
-                    </td>
-                </tr>
-                {% empty %}
-                <tr>
-                    <td colspan="6" style="text-align: center; color: #888; padding: 20px;">
-                        No completed quiz submissions found.
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    </div>
+                        </td>
+                        <td class="text-nowrap">
+                            {% if sub.quiz.results_released %}
+                                {% if sub.is_passed %}
+                                    <span class="badge badge-success">PASSED</span>
+                                {% else %}
+                                    <span class="badge badge-danger">FAILED</span>
+                                {% endif %}
+                            {% else %}
+                                <span class="badge badge-warning">PENDING</span>
+                            {% endif %}
+                        </td>
+                        <td class="text-nowrap">
+                            {% if sub.quiz.results_released %}
+                                <span class="badge badge-info">RELEASED</span>
+                            {% else %}
+                                <span class="badge badge-warning">HELD</span>
+                            {% endif %}
+                        </td>
+                        <td class="text-nowrap">
+                            <a href="{% url 'quiz_result' sub.id %}" class="btn btn-outline btn-sm">
+                                View Details
+                            </a>
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="6" class="table-empty-cell">
+                            No completed quiz submissions found.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
 
-    <div style="margin-top: 25px; text-align: center;">
-        <a href="{% url 'student_dashboard' %}" class="btn">
-            ← Back to Student Dashboard
+    <div class="page-footer-actions">
+        <a href="{% url 'student_dashboard' %}" class="btn btn-primary">
+            Back to Student Dashboard
         </a>
     </div>
-
 </div>
 {% endblock %}

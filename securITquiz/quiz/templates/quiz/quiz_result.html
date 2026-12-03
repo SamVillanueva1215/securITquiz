@@ -1,163 +1,187 @@
 {% extends 'quiz/base.html' %}
 
 {% block content %}
-<div style="max-width: 850px; margin: 0 auto;">
+<div class="page-container--narrow">
 
-    <!-- Submission Confirmation Banner -->
-    <div style="background: #ffffff; border: 1px solid #e0e6ed; border-radius: 8px; padding: 25px; margin-bottom: 25px; box-shadow: 0 2px 4px rgba(0,0,0,0.04);">
-        <div style="border-bottom: 2px solid #FFD700; padding-bottom: 12px; margin-bottom: 20px;">
-            <h2 style="color: #003366; margin: 0 0 5px 0;">Quiz Submission: {{ quiz.title }}</h2>
-            <span style="font-size: 13px; color: #666;">
+    <div class="page-header">
+        <div>
+            <h1 class="page-header__title">Quiz Submission: {{ quiz.title }}</h1>
+            <p class="page-header__subtitle">
                 Submitted on {{ submission.submitted_at|date:"F d, Y, h:i A" }} UTC
-            </span>
+            </p>
+        </div>
+        <div class="page-header__actions">
+            <a href="{% url 'student_dashboard' %}" class="btn btn-secondary">
+                Return to Student Dashboard
+            </a>
+        </div>
+    </div>
+
+    <!-- Submission Summary & Score Card -->
+    <section class="card" aria-labelledby="submission-summary-heading">
+        <div class="card__header">
+            <h2 id="submission-summary-heading" class="card__title">Submission Summary</h2>
+            {% if results_released %}
+                {% if submission.is_passed %}
+                    <span class="badge badge-success">PASSED</span>
+                {% else %}
+                    <span class="badge badge-danger">FAILED</span>
+                {% endif %}
+            {% else %}
+                <span class="badge badge-warning">Results Pending</span>
+            {% endif %}
         </div>
 
         {% if not results_released %}
-            <!-- Results Pending Release Banner (Part 7) -->
-            <div style="background: #eef5fc; border-left: 4px solid #003366; padding: 20px; border-radius: 6px; margin-bottom: 20px;">
-                <h3 style="color: #003366; margin: 0 0 8px 0; font-size: 18px;">
-                    ✓ Submission Recorded & Cryptographically Secured
+            <!-- Results Pending Release Banner -->
+            <div class="result-pending-box">
+                <h3 class="result-pending-box__title">
+                    Submission Recorded &amp; Cryptographically Secured
                 </h3>
-                <p style="margin: 0 0 10px 0; font-size: 14px; color: #444; line-height: 1.5;">
+                <p class="result-pending-box__text">
                     Your answers for <strong>{{ quiz.title }}</strong> have been safely recorded and sealed with a Digital Signature Algorithm (DSA) signature.
                 </p>
-                <div style="background: #fff; border: 1px solid #d0e0f0; padding: 12px 16px; border-radius: 4px; font-size: 13px; color: #555;">
-                    🔒 <strong>Release Status: Pending Instructor Approval</strong><br>
+                <div class="result-pending-box__note">
+                    <strong>Release Status: Pending Instructor Approval</strong><br>
                     In accordance with examination policies, detailed scores and answer keys remain withheld until the instructor officially releases results for all students.
                 </div>
             </div>
         {% else %}
             <!-- Results Released: Show Scores & Pass/Fail -->
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 20px;">
-                <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 18px; text-align: center;">
-                    <div style="font-size: 13px; font-weight: bold; color: #555; text-transform: uppercase; letter-spacing: 0.5px;">
-                        Raw Score
-                    </div>
-                    <div style="font-size: 32px; font-weight: bold; color: #003366; margin-top: 5px;">
-                        {{ submission.score|floatformat:0 }} <span style="font-size: 20px; color: #888;">/ {{ total_questions }}</span>
+            <div class="score-grid">
+                <div class="score-tile">
+                    <div class="score-tile__label">Raw Score</div>
+                    <div class="score-tile__value">
+                        {{ submission.score|floatformat:0 }}
+                        <span class="score-tile__denom">/ {{ total_questions }}</span>
                     </div>
                 </div>
 
-                <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 18px; text-align: center;">
-                    <div style="font-size: 13px; font-weight: bold; color: #555; text-transform: uppercase; letter-spacing: 0.5px;">
-                        Percentage Grade
-                    </div>
-                    <div style="font-size: 32px; font-weight: bold; color: {% if submission.is_passed %}#28a745{% else %}#dc3545{% endif %}; margin-top: 5px;">
+                <div class="score-tile">
+                    <div class="score-tile__label">Percentage Grade</div>
+                    <div class="score-tile__value {% if submission.is_passed %}score-tile__value--pass{% else %}score-tile__value--fail{% endif %}">
                         {{ submission.percentage }}%
                     </div>
                 </div>
             </div>
         {% endif %}
 
-        <div style="font-size: 14px; color: #444; border-top: 1px solid #eef2f7; padding-top: 15px;">
-            <p style="margin: 6px 0;">
-                <strong style="color: #003366;">Student:</strong>
-                {{ submission.student.student_profile.full_name|default:submission.student.username }}
-                ({{ submission.student.username }})
-            </p>
+        <!-- Submission Metadata -->
+        <div class="meta-list">
+            <div class="meta-list__item">
+                <span class="meta-list__label">Student</span>
+                <span class="meta-list__value">
+                    {{ submission.student.student_profile.full_name|default:submission.student.username }}
+                    <span class="text-muted">({{ submission.student.username }})</span>
+                </span>
+            </div>
+
             {% if submission.student.student_profile.student_id %}
-            <p style="margin: 6px 0;">
-                <strong style="color: #003366;">Student ID:</strong>
-                {{ submission.student.student_profile.student_id }}
-            </p>
+            <div class="meta-list__item">
+                <span class="meta-list__label">Student ID</span>
+                <span class="meta-list__value">{{ submission.student.student_profile.student_id }}</span>
+            </div>
             {% endif %}
 
             {% if results_released %}
-            <p style="margin: 6px 0;">
-                <strong style="color: #003366;">Passing Requirement:</strong>
-                {{ quiz.passing_percentage|floatformat:0 }}%
-            </p>
-            <p style="margin: 6px 0;">
-                <strong style="color: #003366;">Result:</strong>
-                {% if submission.is_passed %}
-                    <span class="badge badge-success">PASSED</span>
-                {% else %}
-                    <span class="badge badge-danger">FAILED</span>
-                {% endif %}
-            </p>
+            <div class="meta-list__item">
+                <span class="meta-list__label">Passing Requirement</span>
+                <span class="meta-list__value">{{ quiz.passing_percentage|floatformat:0 }}%</span>
+            </div>
+
+            <div class="meta-list__item">
+                <span class="meta-list__label">Result</span>
+                <span class="meta-list__value">
+                    {% if submission.is_passed %}
+                        <span class="badge badge-success">PASSED</span>
+                    {% else %}
+                        <span class="badge badge-danger">FAILED</span>
+                    {% endif %}
+                </span>
+            </div>
+            {% endif %}
+        </div>
+    </section>
+
+    <!-- Cryptographic DSA Signature Card -->
+    <section class="card" aria-labelledby="dsa-verification-heading">
+        <div class="dsa-card__header">
+            <div>
+                <h2 id="dsa-verification-heading" class="card__title">Digital Signature (DSA &amp; SHA-256)</h2>
+                <div class="dsa-card__subtitle">
+                    Signature Version: <strong>Version {{ submission.signature_version }}</strong>
+                    {% if submission.signature_version == 2 %}
+                        <span>(Cryptographically protects submitted answers &amp; score)</span>
+                    {% else %}
+                        <span class="text-muted">(Legacy signature format)</span>
+                    {% endif %}
+                </div>
+            </div>
+
+            {% if is_dsa_valid %}
+                <span class="badge badge-success">DSA Verified</span>
+            {% elif not submission.dsa_signature %}
+                <span class="badge badge-neutral">Unsigned / Legacy Record (Missing Signature)</span>
+            {% else %}
+                <span class="badge badge-danger">Compromised / Tampered</span>
             {% endif %}
         </div>
 
-        <!-- Cryptographic DSA Signature Card -->
-        <div style="margin-top: 20px; border-top: 1px solid #eef2f7; padding-top: 15px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
-                <div>
-                    <strong style="color: #003366; font-size: 14px;">Digital Signature (DSA & SHA-256):</strong>
-                    <div style="font-size: 12px; color: #666; margin-top: 2px;">
-                        Signature Version: <strong>Version {{ submission.signature_version }}</strong>
-                        {% if submission.signature_version == 2 %}
-                            <span style="color: #003366; font-size: 11px;">(Cryptographically protects submitted answers & score)</span>
-                        {% else %}
-                            <span style="color: #888; font-size: 11px;">(Legacy signature format)</span>
-                        {% endif %}
-                    </div>
-                </div>
-
-                {% if is_dsa_valid %}
-                    <span class="badge badge-success" style="padding: 6px 14px; font-size: 13px;">
-                        ✓ DSA Verified
-                    </span>
-                {% else %}
-                    <span class="badge badge-danger" style="padding: 6px 14px; font-size: 13px; background-color: #c0392b; color: white;">
-                        ⚠️ TAMPERED / INVALID SIGNATURE
-                    </span>
-                {% endif %}
+        {% if not is_dsa_valid and submission.dsa_signature %}
+            <div class="alert alert-danger" role="alert" style="margin-bottom: 12px;">
+                <strong>Security Warning:</strong> The cryptographic DSA signature on record does not match the submission content. This submission has been flagged for investigation and reported to the instructor.
             </div>
+        {% endif %}
 
-            {% if not is_dsa_valid %}
-                <div style="background-color: #fdedec; border: 1px solid #c0392b; color: #721c24; padding: 12px 16px; border-radius: 4px; margin-top: 12px; font-size: 13px;">
-                    <strong>Security Warning:</strong> The cryptographic DSA signature on record does not match the submission content. This submission has been flagged for investigation and reported to the instructor.
-                </div>
-            {% endif %}
-
-            <div style="margin-top: 10px;">
-                <code style="display: block; background: #f1f5f9; padding: 8px 12px; border-radius: 4px; font-size: 11px; word-break: break-all; color: #475569; font-family: monospace;">
-                    {{ submission.dsa_signature }}
-                </code>
+        {% if submission.dsa_signature %}
+            <code class="signature-block">{{ submission.dsa_signature }}</code>
+        {% else %}
+            <div class="subpanel text-muted" style="font-size: 0.85rem;">
+                Unsigned / Legacy submission without a stored DSA signature.
             </div>
-        </div>
-    </div>
+        {% endif %}
+    </section>
 
     <!-- Question-by-Question Review (Only when released) -->
     {% if results_released %}
-        <h3 style="color: #003366; margin: 30px 0 15px 0;">Detailed Question Review</h3>
+        <h2 class="review-section-title">Detailed Question Review</h2>
 
         {% for item in question_reviews %}
-            <div style="background: #ffffff; border: 1px solid {% if item.is_correct %}#c3e6cb{% else %}#f5c6cb{% endif %}; border-left: 5px solid {% if item.is_correct %}#28a745{% else %}#dc3545{% endif %}; border-radius: 6px; padding: 18px 22px; margin-bottom: 15px; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                    <span style="font-weight: bold; color: #003366; font-size: 14px;">
-                        Question {{ forloop.counter }}
-                    </span>
-                    <span style="padding: 3px 10px; border-radius: 4px; font-size: 12px; font-weight: bold; background: {% if item.is_correct %}#d4edda; color: #155724;{% else %}#f8d7da; color: #721c24;{% endif %}">
-                        {% if item.is_correct %}✓ Correct{% else %}✗ Incorrect{% endif %}
-                    </span>
+            <article class="review-card {% if item.is_correct %}review-card--correct{% else %}review-card--incorrect{% endif %}">
+                <div class="review-card__header">
+                    <span class="review-card__number">Question {{ forloop.counter }}</span>
+                    {% if item.is_correct %}
+                        <span class="badge badge-success">Correct</span>
+                    {% else %}
+                        <span class="badge badge-danger">Incorrect</span>
+                    {% endif %}
                 </div>
 
-                <p style="font-size: 15px; color: #222; margin: 0 0 12px 0;">
+                <p class="review-card__question">
                     {{ item.question.question_text }}
                 </p>
 
-                <div style="font-size: 13px; line-height: 1.6; background: #f8fafc; padding: 10px 14px; border-radius: 4px;">
+                <div class="review-answer-box">
                     <div>
                         <strong>Your Answer:</strong>
-                        <span style="color: {% if item.is_correct %}#155724{% else %}#721c24{% endif %}; font-weight: bold;">
+                        <span class="{% if item.is_correct %}review-answer--correct{% else %}review-answer--incorrect{% endif %}">
                             {{ item.student_answer|default:"(No answer submitted)" }}
                         </span>
                     </div>
                     {% if not item.is_correct %}
-                    <div style="margin-top: 4px;">
-                        <strong style="color: #003366;">Correct Answer:</strong>
-                        <span style="color: #28a745; font-weight: bold;">{{ item.question.correct_answer }}</span>
+                    <div>
+                        <strong>Correct Answer:</strong>
+                        <span class="review-answer--correct">{{ item.question.correct_answer }}</span>
                     </div>
                     {% endif %}
                 </div>
-            </div>
+            </article>
         {% endfor %}
     {% endif %}
 
-    <div style="margin-top: 25px; text-align: center;">
-        <a href="{% url 'student_dashboard' %}" class="btn">
-            ← Return to Student Dashboard
+    <div class="page-footer-actions">
+        <a href="{% url 'student_dashboard' %}" class="btn btn-primary">
+            Return to Student Dashboard
         </a>
     </div>
 

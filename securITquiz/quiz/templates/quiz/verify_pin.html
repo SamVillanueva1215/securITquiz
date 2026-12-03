@@ -1,78 +1,75 @@
 {% extends 'quiz/base.html' %}
 
 {% block content %}
-<div style="max-width: 550px; margin: 40px auto;">
-
+<div class="page-container--auth-wide">
     <!-- Quiz Header / Details Box -->
-    <div style="background: #ffffff; border: 1px solid #e0e6ed; border-radius: 8px; padding: 25px; margin-bottom: 25px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); text-align: center;">
-        <div style="display: inline-block; background: #eef5fc; color: #003366; padding: 6px 14px; border-radius: 20px; font-size: 12px; font-weight: bold; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 12px;">
-            Secure Quiz Access
-        </div>
-
-        <h2 style="color: #003366; margin: 0 0 10px 0; font-size: 24px;">{{ quiz.title }}</h2>
+    <section class="card pin-summary-card" aria-labelledby="pin-quiz-title">
+        <span class="auth-card__eyebrow">Secure Quiz Access</span>
+        <h1 id="pin-quiz-title" class="pin-summary-card__title">{{ quiz.title }}</h1>
 
         {% if quiz.description %}
-            <p style="color: #555; font-size: 14px; line-height: 1.5; margin: 0 0 18px 0;">
+            <p class="pin-summary-card__desc">
                 {{ quiz.description }}
             </p>
         {% endif %}
 
-        <div style="display: flex; justify-content: center; gap: 20px; font-size: 13px; color: #666; border-top: 1px solid #f0f4f8; padding-top: 15px;">
+        <div class="pin-meta-grid">
             <div>
-                <strong style="color: #003366;">Time Limit:</strong> {{ quiz.time_limit_minutes }} mins
+                <div class="pin-meta-item__label">Time Limit</div>
+                <div class="pin-meta-item__value">{{ quiz.time_limit_minutes }} mins</div>
             </div>
             <div>
-                <strong style="color: #003366;">Passing Score:</strong> {{ quiz.passing_percentage|floatformat:0 }}%
+                <div class="pin-meta-item__label">Passing Score</div>
+                <div class="pin-meta-item__value">{{ quiz.passing_percentage|floatformat:0 }}%</div>
             </div>
             <div>
-                <strong style="color: #003366;">Deadline:</strong> {{ quiz.deadline|date:"M d, Y h:i A" }}
+                <div class="pin-meta-item__label">Deadline</div>
+                <div class="pin-meta-item__value">{{ quiz.deadline|date:"M d, Y h:i A" }}</div>
             </div>
         </div>
-    </div>
+    </section>
 
     {% if has_in_progress_attempt %}
-        <div style="background-color: #fff9e6; border: 1px solid #f1c40f; border-left: 4px solid #f1c40f; padding: 14px 18px; border-radius: 5px; margin-bottom: 20px;">
-            <strong style="color: #b7950b;">⏳ In-Progress Attempt Detected</strong>
-            <p style="margin: 6px 0 0 0; font-size: 13px; color: #666;">
+        <div class="alert alert-warning auth-card__alert" role="status">
+            <strong>In-Progress Attempt Detected</strong>
+            <p style="margin: 6px 0 0 0;">
                 You have an ongoing examination attempt for this quiz. Please re-enter the 6-character Access PIN to resume right where you left off. Your previously saved answers and remaining time are preserved.
             </p>
         </div>
     {% endif %}
 
     <!-- PIN Verification Card -->
-    <div style="background: #ffffff; border: 1px solid #e0e6ed; border-radius: 8px; padding: 30px; box-shadow: 0 4px 6px rgba(0,0,0,0.05);">
-        <h3 style="color: #003366; margin-top: 0; text-align: center; border-bottom: 2px solid #FFD700; padding-bottom: 10px; font-size: 18px;">
-            {% if has_in_progress_attempt %}Resume Quiz Verification{% else %}Enter 6-Character Access PIN{% endif %}
-        </h3>
-
-        <p style="color: #666; font-size: 13px; text-align: center; margin-top: 10px; margin-bottom: 20px;">
-            Please provide the 6-character examination PIN given by your instructor to access this assessment.
-        </p>
+    <section class="auth-card" aria-labelledby="pin-form-heading">
+        <div class="auth-card__header">
+            <h2 id="pin-form-heading" class="auth-card__title">
+                {% if has_in_progress_attempt %}Resume Quiz Verification{% else %}Enter 6-Character Access PIN{% endif %}
+            </h2>
+            <p class="auth-card__subtitle">
+                Please provide the 6-character examination PIN given by your instructor to access this assessment.
+            </p>
+        </div>
 
         <form method="POST">
             {% csrf_token %}
 
-            <div style="margin-bottom: 20px;">
-                <label for="{{ form.access_pin.id_for_label }}" style="display: block; font-weight: bold; text-align: center; margin-bottom: 8px; color: #003366; font-size: 14px;">
+            <div class="form-group">
+                <label for="{{ form.access_pin.id_for_label }}" class="form-label pin-label">
                     Access PIN
                 </label>
                 {{ form.access_pin }}
                 {% for error in form.access_pin.errors %}
-                    <p style="color: red; font-size: 13px; text-align: center; margin: 6px 0 0;">{{ error }}</p>
+                    <p class="form-error" style="text-align: center;">{{ error }}</p>
                 {% endfor %}
             </div>
 
-            <button type="submit" class="btn" style="width: 100%; padding: 12px; font-size: 16px; background-color: #003366; color: #FFD700; border: none; cursor: pointer; border-radius: 4px; font-weight: bold;">
-                {% if has_in_progress_attempt %}Resume Examination →{% else %}Verify PIN & Start Quiz →{% endif %}
+            <button type="submit" class="btn btn-primary btn-lg btn-block auth-card__submit">
+                {% if has_in_progress_attempt %}Resume Examination{% else %}Verify PIN &amp; Start Quiz{% endif %}
             </button>
         </form>
 
-        <div style="text-align: center; margin-top: 20px;">
-            <a href="{% url 'student_dashboard' %}" style="color: #003366; text-decoration: none; font-size: 13px; font-weight: bold;">
-                ← Back to Student Dashboard
-            </a>
+        <div class="auth-card__footer">
+            <a href="{% url 'student_dashboard' %}">Back to Student Dashboard</a>
         </div>
-    </div>
-
+    </section>
 </div>
 {% endblock %}

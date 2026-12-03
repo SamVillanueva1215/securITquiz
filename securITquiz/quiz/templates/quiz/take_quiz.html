@@ -1,51 +1,44 @@
 {% extends 'quiz/base.html' %}
 
 {% block content %}
-<div style="max-width: 850px; margin: 0 auto;">
+<div class="page-container--narrow">
 
-    <!-- Quiz Header & Info Banner -->
-    <div style="background: #ffffff; border: 1px solid #e0e6ed; border-radius: 8px; padding: 25px; margin-bottom: 25px; box-shadow: 0 2px 4px rgba(0,0,0,0.04);">
-        <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 15px; border-bottom: 2px solid #FFD700; padding-bottom: 15px; margin-bottom: 15px;">
+    <!-- Sticky Examination Header & Timer -->
+    <section class="exam-header" aria-label="Examination status and timer">
+        <div class="exam-header__top">
             <div>
-                <h2 style="color: #003366; margin: 0 0 8px 0; font-size: 24px;">{{ quiz.title }}</h2>
+                <h1 class="exam-header__title">{{ quiz.title }}</h1>
                 {% if quiz.description %}
-                    <p style="color: #555; margin: 0; font-size: 14px; line-height: 1.5;">{{ quiz.description }}</p>
+                    <p class="exam-header__desc">{{ quiz.description }}</p>
                 {% endif %}
             </div>
 
             <!-- Examination Timer Widget -->
-            <div id="timer-box" style="background: #003366; color: white; padding: 10px 18px; border-radius: 6px; text-align: center; min-width: 140px; box-shadow: 0 2px 6px rgba(0,51,102,0.2);">
-                <div style="font-size: 11px; text-transform: uppercase; color: #FFD700; font-weight: bold; letter-spacing: 1px;">
-                    Time Remaining
-                </div>
-                <div id="timer-display" style="font-size: 22px; font-weight: bold; font-family: monospace; margin-top: 2px;">
-                    --:--
-                </div>
+            <div id="timer-box" class="exam-timer" aria-live="off">
+                <div class="exam-timer__label">Time Remaining</div>
+                <div id="timer-display" class="exam-timer__display">--:--</div>
             </div>
         </div>
 
-        <!-- Progress Bar & Exam Details -->
-        <div style="margin-bottom: 15px;">
-            <div style="display: flex; justify-content: space-between; font-size: 13px; font-weight: bold; color: #003366; margin-bottom: 6px;">
-                <span>Total Questions: {{ total_questions }}</span>
-                <span>Active Examination</span>
+        <div class="exam-meta-bar">
+            <div class="exam-meta-items">
+                <span><strong>Total Questions:</strong> {{ total_questions }}</span>
+                <span class="badge badge-info">Active Examination</span>
+                <span><strong>Deadline:</strong> {{ quiz.deadline|date:"M d, Y h:i A" }}</span>
             </div>
-            <div style="width: 100%; height: 8px; background-color: #e0e6ed; border-radius: 4px; overflow: hidden;">
-                <div style="width: 100%; height: 100%; background-color: #FFD700;"></div>
-            </div>
+            <div id="autosave-status" class="exam-autosave" aria-live="polite"></div>
         </div>
 
-        <div style="display: flex; gap: 20px; flex-wrap: wrap; font-size: 12px; color: #666; align-items: center;">
-            <div><strong style="color: #003366;">Flexible Review:</strong> You can answer and revise any question in any order before final submission.</div>
-            <div><strong style="color: #003366;">Deadline:</strong> {{ quiz.deadline|date:"M d, Y h:i A" }}</div>
-            <div id="autosave-status" style="margin-left: auto; font-weight: bold; color: #27ae60;"></div>
+        <div class="exam-review-note">
+            <strong>Flexible Review:</strong> You can answer and revise any question in any order before final submission.
         </div>
-        <div id="session-expired-banner" role="alert" style="display: none; margin-top: 12px; padding: 12px 16px; border-radius: 6px; background-color: #f8d7da; border: 1px solid #f5c6cb; color: #721c24; font-size: 14px;">
+
+        <div id="session-expired-banner" class="alert alert-danger exam-session-banner" role="alert">
             <strong id="session-expired-title">Session Expired</strong>:
             <span id="session-expired-message"></span>
-            <a id="session-expired-login-link" href="{% url 'login' %}" style="display: inline-block; margin-left: 10px; font-weight: bold; color: #003366; text-decoration: underline;">Log in to continue</a>
+            <a id="session-expired-login-link" href="{% url 'login' %}">Log in to continue</a>
         </div>
-    </div>
+    </section>
 
     <!-- Questions Form -->
     <form method="POST" id="take-quiz-form">
@@ -53,62 +46,69 @@
 
         {% for q_item in questions_with_status %}
         {% with question=q_item.question saved_answer=q_item.saved_answer %}
-        <div id="question-container-{{ question.id }}" class="question-container" data-question-id="{{ question.id }}" data-question-index="{{ forloop.counter0 }}" style="background: #ffffff; border: 1px solid #003366; border-radius: 8px; padding: 22px; margin-bottom: 20px; box-shadow: 0 2px 4px rgba(0,0,0,0.04);">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid #f0f4f8; padding-bottom: 8px;">
-                <span style="font-weight: bold; color: #003366; font-size: 15px;">
+        <section id="question-container-{{ question.id }}"
+                 class="question-container exam-question-card"
+                 data-question-id="{{ question.id }}"
+                 data-question-index="{{ forloop.counter0 }}">
+            <div class="exam-question-card__header">
+                <span class="exam-question-card__number">
                     Question {{ forloop.counter }} of {{ total_questions }}
                 </span>
                 <div id="question-status-{{ question.id }}">
-                    <span style="background-color: #f0f4f8; color: #003366; font-size: 11px; font-weight: bold; padding: 3px 8px; border-radius: 4px; border: 1px solid #d9e2ec;">
+                    <span class="badge badge-info">
                         {% if question.question_type == 'MCQ' %}Multiple Choice{% elif question.question_type == 'TF' %}True / False{% else %}Identification{% endif %}
                     </span>
                 </div>
             </div>
 
-            <p style="font-size: 16px; color: #222; line-height: 1.5; margin: 0 0 16px 0; font-weight: 500;">
+            <p class="exam-question-text">
                 {{ question.question_text }}
             </p>
 
             {% if question.question_type == 'MCQ' %}
-                <div style="display: flex; flex-direction: column; gap: 8px;">
-                    <label style="display: flex; align-items: center; padding: 10px 14px; border: 1px solid #e2e8f0; border-radius: 6px; cursor: pointer;">
-                        <input type="radio" name="question_{{ question.id }}" value="A" {% if saved_answer == 'A' %}checked{% endif %} style="margin-right: 12px; transform: scale(1.2);">
-                        <strong style="color: #003366; margin-right: 8px;">A.</strong> {{ question.option_a }}
+                <div class="exam-options">
+                    <label class="exam-option">
+                        <input type="radio" name="question_{{ question.id }}" value="A" {% if saved_answer == 'A' %}checked{% endif %} class="exam-option__input">
+                        <span class="exam-option__key">A.</span>
+                        <span class="exam-option__text">{{ question.option_a }}</span>
                     </label>
 
-                    <label style="display: flex; align-items: center; padding: 10px 14px; border: 1px solid #e2e8f0; border-radius: 6px; cursor: pointer;">
-                        <input type="radio" name="question_{{ question.id }}" value="B" {% if saved_answer == 'B' %}checked{% endif %} style="margin-right: 12px; transform: scale(1.2);">
-                        <strong style="color: #003366; margin-right: 8px;">B.</strong> {{ question.option_b }}
+                    <label class="exam-option">
+                        <input type="radio" name="question_{{ question.id }}" value="B" {% if saved_answer == 'B' %}checked{% endif %} class="exam-option__input">
+                        <span class="exam-option__key">B.</span>
+                        <span class="exam-option__text">{{ question.option_b }}</span>
                     </label>
 
-                    <label style="display: flex; align-items: center; padding: 10px 14px; border: 1px solid #e2e8f0; border-radius: 6px; cursor: pointer;">
-                        <input type="radio" name="question_{{ question.id }}" value="C" {% if saved_answer == 'C' %}checked{% endif %} style="margin-right: 12px; transform: scale(1.2);">
-                        <strong style="color: #003366; margin-right: 8px;">C.</strong> {{ question.option_c }}
+                    <label class="exam-option">
+                        <input type="radio" name="question_{{ question.id }}" value="C" {% if saved_answer == 'C' %}checked{% endif %} class="exam-option__input">
+                        <span class="exam-option__key">C.</span>
+                        <span class="exam-option__text">{{ question.option_c }}</span>
                     </label>
 
-                    <label style="display: flex; align-items: center; padding: 10px 14px; border: 1px solid #e2e8f0; border-radius: 6px; cursor: pointer;">
-                        <input type="radio" name="question_{{ question.id }}" value="D" {% if saved_answer == 'D' %}checked{% endif %} style="margin-right: 12px; transform: scale(1.2);">
-                        <strong style="color: #003366; margin-right: 8px;">D.</strong> {{ question.option_d }}
+                    <label class="exam-option">
+                        <input type="radio" name="question_{{ question.id }}" value="D" {% if saved_answer == 'D' %}checked{% endif %} class="exam-option__input">
+                        <span class="exam-option__key">D.</span>
+                        <span class="exam-option__text">{{ question.option_d }}</span>
                     </label>
                 </div>
 
             {% elif question.question_type == 'TF' %}
-                <div style="display: flex; gap: 20px;">
-                    <label style="flex: 1; display: flex; align-items: center; padding: 12px 16px; border: 1px solid #e2e8f0; border-radius: 6px; cursor: pointer;">
-                        <input type="radio" name="question_{{ question.id }}" value="True" {% if saved_answer == 'True' %}checked{% endif %} style="margin-right: 12px; transform: scale(1.2);">
-                        <strong style="color: #003366;">True</strong>
+                <div class="exam-tf-grid">
+                    <label class="exam-option">
+                        <input type="radio" name="question_{{ question.id }}" value="True" {% if saved_answer == 'True' %}checked{% endif %} class="exam-option__input">
+                        <span class="exam-option__key">True</span>
                     </label>
 
-                    <label style="flex: 1; display: flex; align-items: center; padding: 12px 16px; border: 1px solid #e2e8f0; border-radius: 6px; cursor: pointer;">
-                        <input type="radio" name="question_{{ question.id }}" value="False" {% if saved_answer == 'False' %}checked{% endif %} style="margin-right: 12px; transform: scale(1.2);">
-                        <strong style="color: #003366;">False</strong>
+                    <label class="exam-option">
+                        <input type="radio" name="question_{{ question.id }}" value="False" {% if saved_answer == 'False' %}checked{% endif %} class="exam-option__input">
+                        <span class="exam-option__key">False</span>
                     </label>
                 </div>
 
             {% elif question.question_type == 'ID' %}
-                <div>
-                    <label for="id_question_{{ question.id }}" style="display: block; font-size: 13px; font-weight: bold; color: #555; margin-bottom: 6px;">
-                        Identification Answer:
+                <div class="form-group" style="margin-bottom: 0;">
+                    <label for="id_question_{{ question.id }}" class="form-label">
+                        Identification Answer
                     </label>
                     <input type="text"
                            id="id_question_{{ question.id }}"
@@ -117,16 +117,19 @@
                            maxlength="200"
                            placeholder="Enter answer (case-insensitive)..."
                            autocomplete="off"
-                           style="width: 100%; padding: 10px 14px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 15px; box-sizing: border-box;">
+                           class="form-control">
                 </div>
             {% endif %}
-        </div>
+        </section>
         {% endwith %}
         {% endfor %}
 
-        <!-- Submit Button -->
-        <div style="text-align: center; margin: 30px 0;">
-            <button type="submit" name="action" value="submit_all" class="btn" style="background-color: #003366; color: #FFD700; padding: 14px 36px; font-size: 16px; border-radius: 6px;">
+        <!-- Submit Area -->
+        <div class="exam-submit-card">
+            <p class="exam-submit-card__note">
+                Review any question before submitting. Once submitted, your answers are final and cryptographically signed.
+            </p>
+            <button type="submit" name="action" value="submit_all" class="btn btn-primary btn-lg">
                 Submit Quiz Answers
             </button>
         </div>
@@ -164,8 +167,8 @@
         sessionExpired = true;
         cancelPendingAutosaves();
         if (autosaveStatus) {
-            autosaveStatus.style.color = '#c0392b';
-            autosaveStatus.textContent = 'Session expired — auto-save paused';
+            autosaveStatus.style.color = '#991B1B';
+            autosaveStatus.textContent = 'Session expired - auto-save paused';
         }
         if (sessionExpiredMessage) {
             sessionExpiredMessage.textContent = message;
@@ -184,7 +187,7 @@
     function updateTimer() {
         if (remainingSeconds <= 0) {
             timerDisplay.textContent = "00:00";
-            timerBox.style.background = "#c0392b";
+            timerBox.classList.add('is-urgent');
             isSubmitting = true;
             cancelPendingAutosaves();
             alert("Examination time has expired! Your answers are being automatically submitted.");
@@ -207,8 +210,7 @@
         timerDisplay.textContent = displayMin + ":" + displaySec;
 
         if (remainingSeconds <= 120) {
-            timerBox.style.background = "#c0392b";
-            timerDisplay.style.color = "#FFD700";
+            timerBox.classList.add('is-urgent');
         }
 
         remainingSeconds--;
@@ -230,7 +232,7 @@
             autosaveController = null;
         }
         if (autosaveStatus) {
-            autosaveStatus.style.color = '#7f8c8d';
+            autosaveStatus.style.color = '#475569';
             autosaveStatus.textContent = 'Saving draft...';
         }
         var formData = new FormData(quizForm);
@@ -264,8 +266,8 @@
             var contentType = res.headers.get('content-type') || '';
             if (contentType.indexOf('application/json') === -1) {
                 if (autosaveStatus) {
-                    autosaveStatus.style.color = '#c0392b';
-                    autosaveStatus.textContent = 'Unexpected server response — draft may not be saved.';
+                    autosaveStatus.style.color = '#991B1B';
+                    autosaveStatus.textContent = 'Unexpected server response - draft may not be saved.';
                 }
                 return;
             }
@@ -283,14 +285,14 @@
 
                 if (!res.ok) {
                     if (autosaveStatus) {
-                        autosaveStatus.style.color = '#c0392b';
+                        autosaveStatus.style.color = '#991B1B';
                         autosaveStatus.textContent = (data && data.message) ? data.message : 'Failed to save draft answers.';
                     }
                     return;
                 }
 
                 if (autosaveStatus && data && data.status === 'saved') {
-                    autosaveStatus.style.color = '#27ae60';
+                    autosaveStatus.style.color = '#166534';
                     autosaveStatus.textContent = 'Draft answers saved';
                 }
             });
@@ -303,7 +305,7 @@
                 return;
             }
             if (autosaveStatus) {
-                autosaveStatus.style.color = '#c0392b';
+                autosaveStatus.style.color = '#991B1B';
                 autosaveStatus.textContent = 'Network error: draft answers could not be saved. Check your connection.';
             }
         });

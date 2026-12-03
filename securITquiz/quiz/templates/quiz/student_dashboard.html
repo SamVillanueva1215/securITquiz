@@ -1,120 +1,158 @@
 {% extends 'quiz/base.html' %}
+
 {% block content %}
-    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; margin-bottom: 20px;">
-        <h2 style="color: #003366; margin: 0;">Student Examination Dashboard</h2>
+<div class="page-header">
+    <div>
+        <h1 class="page-header__title">Student Examination Dashboard</h1>
+        <p class="page-header__subtitle">View your available assessments and completed examination submissions.</p>
+    </div>
+    <div class="page-header__actions">
         <a href="{% url 'student_profile' %}" class="btn btn-secondary">
-            👤 View My Profile
+            View My Profile
         </a>
     </div>
+</div>
 
-    {% if student_profile %}
-    <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 18px; margin-bottom: 22px; font-size: 13px; color: #333;">
-        <strong>Section (Cohort):</strong>
-        {% if student_section %}<span class="badge badge-info">{{ student_section }}</span>{% else %}<em>Unassigned</em>{% endif %}
-        &nbsp;&bull;&nbsp;
-        <strong>Enrolled Subjects:</strong>
-        {% if enrolled_subjects %}
-            {% for subj in enrolled_subjects %}
-                <span class="badge badge-info">{{ subj.code }} - {{ subj.name }}</span>
-            {% endfor %}
+{% if student_profile %}
+<section class="context-bar" aria-label="Academic enrollment details">
+    <div class="context-bar__group">
+        <span class="context-bar__label">Section (Cohort):</span>
+        {% if student_section %}
+            <span class="badge badge-info">{{ student_section }}</span>
         {% else %}
-            <em>No subjects enrolled</em>
+            <span class="text-muted">Unassigned</span>
         {% endif %}
     </div>
-    {% endif %}
 
-    <h3 style="color: #003366; border-bottom: 2px solid #FFD700; padding-bottom: 8px;">Available Quizzes</h3>
-    <table>
-        <thead>
-            <tr>
-                <th>Quiz Title</th>
-                <th>Time Limit</th>
-                <th>Passing Req.</th>
-                <th>Deadline</th>
-                <th>Action</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for quiz in available_quizzes %}
-            <tr>
-                <td>
-                    <strong>{{ quiz.title }}</strong>
-                    {% if quiz.subject %}
-                        <span class="badge badge-info" style="margin-left: 6px;">{{ quiz.subject.code }}</span>
-                    {% endif %}
-                    {% if quiz.description %}<br><span style="font-size: 11px; color: #666;">{{ quiz.description|truncatechars:60 }}</span>{% endif %}
-                </td>
-                <td>{{ quiz.time_limit_minutes }} mins</td>
-                <td>{{ quiz.passing_percentage|floatformat:0 }}%</td>
-                <td style="font-size: 13px; color: #555;">{{ quiz.deadline|date:"M d, Y h:i A" }}</td>
-                <td>
-                    {% if quiz.id in completed_quiz_ids %}
-                        <span class="badge badge-success">✓ Completed</span>
-                    {% elif quiz.deadline and now > quiz.deadline %}
-                        <span class="badge badge-danger">Closed</span>
-                    {% else %}
-                        <a href="{% url 'verify_quiz_pin' quiz.id %}" class="btn" style="padding: 6px 14px; font-size: 13px;">Start Quiz</a>
-                    {% endif %}
-                </td>
-            </tr>
-            {% empty %}
-            <tr><td colspan="5" style="text-align: center; color: #888; padding: 20px;">No quizzes available at this time.</td></tr>
-            {% endfor %}
-        </tbody>
-    </table>
+    <div class="context-bar__group">
+        <span class="context-bar__label">Enrolled Subjects:</span>
+        {% if enrolled_subjects %}
+            <div class="context-bar__tags">
+                {% for subj in enrolled_subjects %}
+                    <span class="badge badge-info">{{ subj.code }} - {{ subj.name }}</span>
+                {% endfor %}
+            </div>
+        {% else %}
+            <span class="text-muted">No subjects enrolled</span>
+        {% endif %}
+    </div>
+</section>
+{% endif %}
 
-    <h3 style="margin-top: 40px; color: #003366; border-bottom: 2px solid #003366; padding-bottom: 8px;">Completed Submissions</h3>
-    <table>
-        <thead>
-            <tr>
-                <th>Quiz</th>
-                <th>Score</th>
-                <th>Pass / Fail</th>
-                <th>Release Status</th>
-                <th>Submission Details</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for sub in completed_quizzes %}
-            <tr>
-                <td>
-                    <strong>{{ sub.quiz.title }}</strong><br>
-                    <span style="font-size: 11px; color: #777;">{{ sub.submitted_at|date:"M d, Y h:i A" }}</span>
-                </td>
-                <td>
-                    {% if sub.quiz.results_released %}
-                        <strong>{{ sub.score|floatformat:0 }}</strong> ({{ sub.percentage }}%)
-                    {% else %}
-                        <span style="color: #777; font-size: 12px;">Withheld</span>
-                    {% endif %}
-                </td>
-                <td>
-                    {% if sub.quiz.results_released %}
-                        {% if sub.is_passed %}
-                            <span class="badge badge-success">PASSED</span>
-                        {% else %}
-                            <span class="badge badge-danger">FAILED</span>
+<section class="card" aria-labelledby="available-quizzes-heading">
+    <div class="card__header">
+        <h2 id="available-quizzes-heading" class="card__title">Available Quizzes</h2>
+    </div>
+
+    <div class="table-responsive">
+        <table>
+            <thead>
+                <tr>
+                    <th>Quiz Title</th>
+                    <th>Time Limit</th>
+                    <th>Passing Req.</th>
+                    <th>Deadline</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for quiz in available_quizzes %}
+                <tr>
+                    <td>
+                        <div class="table-cell-title">
+                            <span>{{ quiz.title }}</span>
+                            {% if quiz.subject %}
+                                <span class="badge badge-info">{{ quiz.subject.code }}</span>
+                            {% endif %}
+                        </div>
+                        {% if quiz.description %}
+                            <div class="table-cell-meta">{{ quiz.description|truncatechars:60 }}</div>
                         {% endif %}
-                    {% else %}
-                        <span class="badge badge-warning">PENDING</span>
-                    {% endif %}
-                </td>
-                <td>
-                    {% if sub.quiz.results_released %}
-                        <span class="badge badge-info">RELEASED</span>
-                    {% else %}
-                        <span class="badge badge-warning">HELD</span>
-                    {% endif %}
-                </td>
-                <td>
-                    <a href="{% url 'quiz_result' sub.id %}" class="btn" style="padding: 4px 10px; font-size: 12px;">
-                        View Result
-                    </a>
-                </td>
-            </tr>
-            {% empty %}
-            <tr><td colspan="5" style="text-align: center; color: #888; padding: 20px;">No submissions yet.</td></tr>
-            {% endfor %}
-        </tbody>
-    </table>
+                    </td>
+                    <td class="text-nowrap">{{ quiz.time_limit_minutes }} mins</td>
+                    <td class="text-nowrap">{{ quiz.passing_percentage|floatformat:0 }}%</td>
+                    <td class="text-nowrap text-muted">{{ quiz.deadline|date:"M d, Y h:i A" }}</td>
+                    <td class="text-nowrap">
+                        {% if quiz.id in completed_quiz_ids %}
+                            <span class="badge badge-success">Completed</span>
+                        {% elif quiz.deadline and now > quiz.deadline %}
+                            <span class="badge badge-danger">Closed</span>
+                        {% else %}
+                            <a href="{% url 'verify_quiz_pin' quiz.id %}" class="btn btn-primary btn-sm">Start Quiz</a>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="5" class="table-empty-cell">No quizzes available at this time.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<section class="card" aria-labelledby="completed-submissions-heading">
+    <div class="card__header card__header--navy">
+        <h2 id="completed-submissions-heading" class="card__title">Completed Submissions</h2>
+    </div>
+
+    <div class="table-responsive">
+        <table>
+            <thead>
+                <tr>
+                    <th>Quiz</th>
+                    <th>Score</th>
+                    <th>Pass / Fail</th>
+                    <th>Release Status</th>
+                    <th>Submission Details</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for sub in completed_quizzes %}
+                <tr>
+                    <td>
+                        <div class="table-cell-title">{{ sub.quiz.title }}</div>
+                        <div class="table-cell-meta">{{ sub.submitted_at|date:"M d, Y h:i A" }}</div>
+                    </td>
+                    <td class="text-nowrap">
+                        {% if sub.quiz.results_released %}
+                            <strong>{{ sub.score|floatformat:0 }}</strong> ({{ sub.percentage }}%)
+                        {% else %}
+                            <span class="text-muted">Withheld</span>
+                        {% endif %}
+                    </td>
+                    <td class="text-nowrap">
+                        {% if sub.quiz.results_released %}
+                            {% if sub.is_passed %}
+                                <span class="badge badge-success">PASSED</span>
+                            {% else %}
+                                <span class="badge badge-danger">FAILED</span>
+                            {% endif %}
+                        {% else %}
+                            <span class="badge badge-warning">PENDING</span>
+                        {% endif %}
+                    </td>
+                    <td class="text-nowrap">
+                        {% if sub.quiz.results_released %}
+                            <span class="badge badge-info">RELEASED</span>
+                        {% else %}
+                            <span class="badge badge-warning">HELD</span>
+                        {% endif %}
+                    </td>
+                    <td class="text-nowrap">
+                        <a href="{% url 'quiz_result' sub.id %}" class="btn btn-outline btn-sm">
+                            View Result
+                        </a>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="5" class="table-empty-cell">No submissions yet.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
 {% endblock %}
