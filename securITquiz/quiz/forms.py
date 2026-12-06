@@ -174,17 +174,7 @@ class InstructorRegistrationForm(UserCreationForm):
         max_length=200,
         label="Full Name",
         widget=forms.TextInput(attrs={
-            'placeholder': 'e.g. Dr. Jane Smith',
-            'class': 'form-control',
-        })
-    )
-
-    department = forms.CharField(
-        max_length=200,
-        required=False,
-        label="Academic Department / Faculty",
-        widget=forms.TextInput(attrs={
-            'placeholder': 'e.g. Department of Computer Science',
+            'placeholder': 'Enter your full name',
             'class': 'form-control',
         })
     )
@@ -192,7 +182,7 @@ class InstructorRegistrationForm(UserCreationForm):
     email = forms.EmailField(
         label="University Email",
         widget=forms.EmailInput(attrs={
-            'placeholder': 'e.g. jsmith@university.edu',
+            'placeholder': 'Enter your university email',
             'class': 'form-control',
         })
     )
@@ -201,7 +191,6 @@ class InstructorRegistrationForm(UserCreationForm):
         model = User
         fields = (
             "full_name",
-            "department",
             "email",
             "username",
         )
@@ -239,7 +228,6 @@ class InstructorRegistrationForm(UserCreationForm):
             InstructorProfile.objects.create(
                 user=user,
                 full_name=full_name,
-                department=self.cleaned_data.get("department", "").strip(),
                 status="PENDING"
             )
 

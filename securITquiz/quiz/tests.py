@@ -2292,10 +2292,21 @@ class InstructorRegistrationUnitAndIntegrationTests(TestCase):
         self.instructor_group, _ = Group.objects.get_or_create(name='Instructor')
         self.student_group, _ = Group.objects.get_or_create(name='Student')
 
+    def test_instructor_registration_page_omits_department_and_eg_placeholders(self):
+        res = self.client.get(reverse('register_instructor'))
+        self.assertEqual(res.status_code, 200)
+        self.assertNotContains(res, 'Academic Department / Faculty')
+        self.assertNotContains(res, 'name="department"')
+        self.assertNotContains(res, 'e.g.')
+        self.assertContains(res, 'Full Name')
+        self.assertContains(res, 'University Email')
+        self.assertContains(res, 'Username')
+        self.assertContains(res, 'Enter your full name')
+        self.assertContains(res, 'Enter your university email')
+
     def test_public_instructor_registration_success(self):
         res = self.client.post(reverse('register_instructor'), {
             'full_name': 'Dr. Alan Turing',
-            'department': 'Computer Science',
             'email': 'turing@cambridge.edu',
             'username': 'alan_turing',
             'password1': 'BletchleyPark1945!',
@@ -2313,7 +2324,7 @@ class InstructorRegistrationUnitAndIntegrationTests(TestCase):
         profile = user.instructor_profile
         self.assertEqual(profile.status, 'PENDING')
         self.assertEqual(profile.full_name, 'Dr. Alan Turing')
-        self.assertEqual(profile.department, 'Computer Science')
+        self.assertEqual(profile.department, '')
         self.assertFalse(profile.is_authorized())
 
         log = AuditLog.objects.filter(actor=user, action='INSTRUCTOR_REGISTERED').first()
