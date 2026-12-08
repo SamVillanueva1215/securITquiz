@@ -1,4 +1,5 @@
 {% extends 'quiz/base.html' %}
+{% load tz %}
 
 {% block content %}
 <div class="page-container--narrow">
@@ -132,6 +133,45 @@
                 </div>
             {% endif %}
         </div>
+    </section>
+
+    <!-- Examination Activity Card -->
+    <section class="card" aria-labelledby="exam-activity-heading">
+        <div class="card__header">
+            <h2 id="exam-activity-heading" class="card__title">
+                Examination Activity
+            </h2>
+            {% if focus_event_count > 0 %}
+                <span class="badge badge-warning">
+                    Total focus-loss events: {{ focus_event_count }}
+                </span>
+            {% else %}
+                <span class="badge badge-neutral">No Recorded Events</span>
+            {% endif %}
+        </div>
+
+        {% if focus_event_count > 0 %}
+            <p class="exam-activity-summary">
+                <strong>Total focus-loss events:</strong> {{ focus_event_count }}
+            </p>
+            {% timezone "Asia/Manila" %}
+            <ol class="exam-activity-list">
+                {% for event in focus_events %}
+                    <li class="exam-activity-item">
+                        <span class="exam-activity-item__index">Event #{{ forloop.counter }}</span>
+                        <span class="exam-activity-item__time">{{ event.recorded_at|date:"F j, Y, g:i:s A" }}</span>
+                    </li>
+                {% endfor %}
+            </ol>
+            {% endtimezone %}
+            <p class="exam-activity-footnote">
+                Timestamps reflect when the server recorded each event (Philippine Time). Focus-loss records are monitoring indicators and do not confirm misconduct.
+            </p>
+        {% else %}
+            <p class="exam-activity-empty">
+                No focus-loss activity recorded.
+            </p>
+        {% endif %}
     </section>
 
     <!-- Quiz Questions & Student Answer Review Card -->

@@ -28,10 +28,12 @@ from .models import (
 _PASSIVE_POLL_URL_NAMES = frozenset({
     'pending_device_request',
     'check_approval_status',
+    'record_quiz_focus_event',
 })
 
 _JSON_ONLY_URL_NAMES = frozenset({
     'save_quiz_progress',
+    'record_quiz_focus_event',
     'pending_device_request',
     'check_approval_status',
 })

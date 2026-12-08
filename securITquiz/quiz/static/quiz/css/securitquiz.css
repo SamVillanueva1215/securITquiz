@@ -2655,3 +2655,183 @@ tbody tr:last-child td {
         padding: 10px 10px;
     }
 }
+
+/* ==========================================================================
+   Examination Focus-Loss Warning Modal & Instructor Activity Review
+   ========================================================================== */
+
+.exam-warning-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1200;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-4);
+    background-color: rgba(0, 34, 71, 0.56);
+}
+
+.exam-warning-backdrop[hidden] {
+    display: none;
+}
+
+.exam-warning-dialog {
+    width: 100%;
+    max-width: 460px;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-top: 4px solid var(--brand-gold);
+    border-radius: var(--radius-lg);
+    padding: var(--space-6);
+    box-shadow: 0 18px 40px rgba(0, 34, 71, 0.22);
+}
+
+.exam-warning-dialog__header {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    margin-bottom: var(--space-3);
+}
+
+.exam-warning-dialog__icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    border-radius: var(--radius-pill);
+    background-color: var(--brand-gold-tint);
+    border: 1px solid var(--brand-gold);
+    color: var(--status-warning);
+    font-weight: 800;
+    font-size: 0.95rem;
+    line-height: 1;
+}
+
+.exam-warning-dialog__title {
+    margin: 0;
+    font-size: 1.15rem;
+    color: var(--brand-navy);
+}
+
+.exam-warning-dialog__body {
+    margin: 0 0 var(--space-3) 0;
+    font-size: 0.9375rem;
+    color: var(--text-primary);
+    line-height: 1.55;
+}
+
+.exam-warning-dialog__status {
+    margin: 0 0 var(--space-4) 0;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+}
+
+.exam-warning-dialog__status:empty {
+    display: none;
+}
+
+.exam-warning-dialog__status.is-pending {
+    color: var(--status-info);
+}
+
+.exam-warning-dialog__status.is-unconfirmed {
+    color: var(--status-warning);
+}
+
+.exam-warning-dialog__actions {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.table-cell-title--with-flag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.focus-alert-indicator {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: var(--radius-pill);
+    background-color: var(--brand-gold-tint);
+    border: 1px solid var(--brand-gold-dark);
+    color: var(--status-warning);
+    font-size: 0.75rem;
+    font-weight: 800;
+    line-height: 1;
+    cursor: help;
+    vertical-align: middle;
+}
+
+.exam-activity-summary {
+    margin: 0 0 var(--space-3) 0;
+    font-size: 0.9375rem;
+    color: var(--text-primary);
+}
+
+.exam-activity-list {
+    list-style: none;
+    margin: 0 0 var(--space-3) 0;
+    padding: 0;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-subtle);
+}
+
+.exam-activity-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-color);
+    font-size: 0.9rem;
+}
+
+.exam-activity-item:last-child {
+    border-bottom: none;
+}
+
+.exam-activity-item__index {
+    font-weight: 600;
+    color: var(--brand-navy);
+}
+
+.exam-activity-item__time {
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.exam-activity-footnote {
+    margin: 0;
+    font-size: 0.8125rem;
+    color: var(--text-muted);
+}
+
+.exam-activity-empty {
+    margin: 0;
+    font-size: 0.9375rem;
+    color: var(--text-secondary);
+}
+
+@media (max-width: 540px) {
+    .exam-warning-dialog {
+        padding: var(--space-5);
+    }
+
+    .exam-warning-dialog__actions .btn {
+        width: 100%;
+    }
+
+    .exam-activity-item {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 2px;
+    }
+}

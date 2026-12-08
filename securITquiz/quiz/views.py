@@ -3,6 +3,7 @@ import ipaddress
 import json
 import random
 import re
+import uuid
 import datetime
 from urllib.parse import urlencode
 from django.shortcuts import render, redirect, get_object_or_404
@@ -30,6 +31,7 @@ from .models import (
     ActiveSession,
     DeviceAuthorizationRequest,
     QuizAttempt,
+    ExamFocusEvent,
     SecurityLog,
     AuditLog
 )
@@ -1507,6 +1509,191 @@ def save_quiz_progress(request, quiz_id):
     })
 
 
+@student_required
+def record_quiz_focus_event(request, quiz_id):
+    """
+    CSRF-protected endpoint for recording examination focus-loss monitoring events
+    for the authenticated student's own active QuizAttempt.
+
+    Enforces:
+    - Student role, active PIN session verification, quiz eligibility, and active attempt ownership.
+    - Strict UUID validation on client-provided `event_id` for idempotent deduplication.
+    - Atomic row lock (`select_for_update`), duplicate check, per-attempt maximum cap
+      (`limit_reached`), per-minute rate limit (`rate_limited`), and record creation inside
+      a single `transaction.atomic()` block.
+    - Strict separation: never writes to administrator SecurityLog or general AuditLog.
+    """
+    if request.method != 'POST':
+        return HttpResponseNotAllowed(['POST'])
+
+    session_pin_key = f'pin_verified_quiz_{quiz_id}'
+    legacy_pin_key = f'verified_quiz_{quiz_id}_user_{request.user.id}'
+    if not request.session.get(session_pin_key) and not request.session.get(legacy_pin_key):
+        return JsonResponse({'status': 'error', 'recorded': False, 'message': 'PIN verification required.'}, status=403)
+
+    # Parse JSON or form-encoded payload
+    payload = {}
+    content_type = (request.content_type or '').lower()
+    if 'application/json' in content_type:
+        try:
+            raw_body = request.body.decode('utf-8') if request.body else '{}'
+            parsed = json.loads(raw_body)
+            if not isinstance(parsed, dict):
+                return JsonResponse({'status': 'error', 'recorded': False, 'message': 'Invalid request payload.'}, status=400)
+            payload = parsed
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            return JsonResponse({'status': 'error', 'recorded': False, 'message': 'Malformed JSON payload.'}, status=400)
+    else:
+        payload = request.POST
+
+    raw_event_id = payload.get('event_id')
+    if not isinstance(raw_event_id, str) or not raw_event_id.strip():
+        return JsonResponse({'status': 'error', 'recorded': False, 'message': 'A valid event_id UUID is required.'}, status=400)
+
+    cleaned_event_id = raw_event_id.strip()
+    if len(cleaned_event_id) > 64:
+        return JsonResponse({'status': 'error', 'recorded': False, 'message': 'Invalid event_id format.'}, status=400)
+    try:
+        canonical_event_id = str(uuid.UUID(cleaned_event_id))
+    except (ValueError, AttributeError, TypeError):
+        return JsonResponse({'status': 'error', 'recorded': False, 'message': 'Invalid event_id UUID.'}, status=400)
+
+    raw_attempt_id = payload.get('attempt_id')
+    parsed_attempt_id = None
+    if raw_attempt_id is not None and str(raw_attempt_id).strip() != '':
+        if isinstance(raw_attempt_id, bool):
+            return JsonResponse({'status': 'error', 'recorded': False, 'message': 'Invalid attempt_id.'}, status=400)
+        try:
+            parsed_attempt_id = int(str(raw_attempt_id).strip())
+            if parsed_attempt_id <= 0:
+                raise ValueError('Non-positive attempt_id')
+        except (ValueError, TypeError):
+            return JsonResponse({'status': 'error', 'recorded': False, 'message': 'Invalid attempt_id.'}, status=400)
+
+    now = timezone.now()
+    with transaction.atomic():
+        quiz = get_object_or_404(
+            Quiz.objects.select_related('subject').prefetch_related('sections'),
+            id=quiz_id,
+        )
+
+        if not quiz.is_active:
+            return JsonResponse({
+                'status': 'error',
+                'recorded': False,
+                'message': 'This quiz is currently inactive.',
+            }, status=403)
+
+        is_eligible, denial_reason = quiz.check_student_access(request.user)
+        if not is_eligible:
+            return JsonResponse({
+                'status': 'error',
+                'recorded': False,
+                'message': denial_reason or 'You are not authorized to access this quiz.',
+            }, status=403)
+
+        if quiz.deadline and now > quiz.deadline:
+            return JsonResponse({
+                'status': 'expired',
+                'recorded': False,
+                'message': 'Quiz deadline has passed.',
+            }, status=400)
+
+        attempt = QuizAttempt.objects.select_for_update().filter(
+            student=request.user,
+            quiz=quiz,
+        ).first()
+        if not attempt:
+            return JsonResponse({
+                'status': 'error',
+                'recorded': False,
+                'message': 'No active quiz attempt found.',
+            }, status=404)
+
+        if parsed_attempt_id is not None and attempt.id != parsed_attempt_id:
+            return JsonResponse({
+                'status': 'error',
+                'recorded': False,
+                'message': 'Attempt reference does not match your active quiz attempt.',
+            }, status=403)
+
+        if attempt.is_completed or QuizSubmission.objects.filter(student=request.user, quiz=quiz).exists():
+            return JsonResponse({
+                'status': 'finalized',
+                'recorded': False,
+                'message': 'This quiz attempt has already been finalized.',
+            }, status=409)
+
+        if attempt.deadline and now > attempt.deadline:
+            return JsonResponse({
+                'status': 'expired',
+                'recorded': False,
+                'message': 'Attempt timer has expired.',
+            }, status=400)
+
+        # 1. Idempotent duplicate check first so legitimate retries always succeed
+        existing_event = ExamFocusEvent.objects.filter(
+            attempt=attempt,
+            client_event_id=canonical_event_id,
+        ).first()
+        if existing_event is not None:
+            return JsonResponse({
+                'status': 'duplicate',
+                'recorded': True,
+                'event_id': canonical_event_id,
+            }, status=200)
+
+        # 2. Per-attempt maximum event cap
+        total_events = ExamFocusEvent.objects.filter(attempt=attempt).count()
+        if total_events >= ExamFocusEvent.MAX_EVENTS_PER_ATTEMPT:
+            return JsonResponse({
+                'status': 'limit_reached',
+                'recorded': False,
+                'message': 'Maximum focus-loss event limit reached for this attempt.',
+            }, status=429)
+
+        # 3. Per-attempt sliding-window rate limit
+        window_start = now - datetime.timedelta(seconds=ExamFocusEvent.RATE_LIMIT_WINDOW_SECONDS)
+        recent_events_qs = ExamFocusEvent.objects.filter(
+            attempt=attempt,
+            recorded_at__gte=window_start,
+        ).order_by('recorded_at', 'id')
+        if recent_events_qs.count() >= ExamFocusEvent.MAX_EVENTS_PER_MINUTE:
+            oldest_recent = recent_events_qs.first()
+            retry_after = ExamFocusEvent.RATE_LIMIT_WINDOW_SECONDS
+            if oldest_recent is not None:
+                elapsed = (now - oldest_recent.recorded_at).total_seconds()
+                retry_after = max(1, int(ExamFocusEvent.RATE_LIMIT_WINDOW_SECONDS - elapsed) + 1)
+            return JsonResponse({
+                'status': 'rate_limited',
+                'recorded': False,
+                'retry_after_seconds': retry_after,
+                'message': 'Focus-loss event rate limit temporarily reached. Please retry shortly.',
+            }, status=429)
+
+        # 4. Create the focus-loss activity record atomically
+        try:
+            with transaction.atomic():
+                ExamFocusEvent.objects.create(
+                    student=request.user,
+                    quiz=quiz,
+                    attempt=attempt,
+                    client_event_id=canonical_event_id,
+                )
+        except IntegrityError:
+            return JsonResponse({
+                'status': 'duplicate',
+                'recorded': True,
+                'event_id': canonical_event_id,
+            }, status=200)
+
+    return JsonResponse({
+        'status': 'recorded',
+        'recorded': True,
+        'event_id': canonical_event_id,
+    }, status=201)
+
+
 def _finalize_quiz_submission(request, quiz, attempt, is_timeout=False):
     """
     Helper to atomically lock the QuizAttempt, grade the latest persisted answers,
@@ -1577,6 +1764,12 @@ def _finalize_quiz_submission(request, quiz, attempt, is_timeout=False):
 
         locked_attempt.is_completed = True
         locked_attempt.save(update_fields=['is_completed'])
+
+        # Associate any focus-loss activity records from this attempt with the finalized submission
+        ExamFocusEvent.objects.filter(
+            attempt=locked_attempt,
+            submission__isnull=True,
+        ).update(submission=submission)
 
         action_type = 'EXAM_TIMEOUT_SUBMITTED' if is_timeout else 'EXAM_SUBMITTED'
         AuditLog.objects.create(
@@ -2217,14 +2410,35 @@ def instructor_quiz_results(request, quiz_id):
     if not _is_instructor_authorized_for_quiz(request.user, quiz):
         return render(request, 'quiz/403.html', {'required_roles': ['Quiz Owner']}, status=403)
 
-    submissions = _filter_authorized_quiz_submissions(
-        quiz,
-        QuizSubmission.objects.filter(quiz=quiz).select_related(
-            'student',
-            'student__student_profile',
-            'student__student_profile__section',
-        ),
-    ).order_by('-submitted_at')
+    submissions = list(
+        _filter_authorized_quiz_submissions(
+            quiz,
+            QuizSubmission.objects.filter(quiz=quiz).select_related(
+                'student',
+                'student__student_profile',
+                'student__student_profile__section',
+            ),
+        ).order_by('-submitted_at')
+    )
+
+    sub_ids = [sub.id for sub in submissions]
+    student_ids = [sub.student_id for sub in submissions]
+    focus_counts_by_sub_id = {
+        row['submission_id']: row['total']
+        for row in ExamFocusEvent.objects.filter(
+            quiz=quiz,
+            submission_id__in=sub_ids,
+        ).values('submission_id').annotate(total=models.Count('id'))
+    }
+    unlinked_focus_counts_by_student = {
+        row['student_id']: row['total']
+        for row in ExamFocusEvent.objects.filter(
+            quiz=quiz,
+            submission__isnull=True,
+            attempt__quiz=quiz,
+            student_id__in=student_ids,
+        ).values('student_id').annotate(total=models.Count('id'))
+    }
 
     submissions_with_status = []
     for sub in submissions:
@@ -2246,10 +2460,16 @@ def instructor_quiz_results(request, quiz_id):
             )
             dsa_status = 'VERIFIED' if is_valid else 'TAMPERED'
 
+        focus_event_count = (
+            focus_counts_by_sub_id.get(sub.id, 0)
+            + unlinked_focus_counts_by_student.get(sub.student_id, 0)
+        )
+
         submissions_with_status.append({
             'submission': sub,
             'is_dsa_valid': is_valid,
             'dsa_status': dsa_status,
+            'focus_event_count': focus_event_count,
         })
 
     total_submissions = len(submissions_with_status)
@@ -2489,6 +2709,20 @@ def instructor_submission_detail(request, submission_id):
             'is_correct': is_correct,
         })
 
+    focus_events = list(
+        ExamFocusEvent.objects.filter(
+            quiz=submission.quiz,
+            student=submission.student,
+        ).filter(
+            models.Q(submission=submission)
+            | models.Q(
+                submission__isnull=True,
+                attempt__student=submission.student,
+                attempt__quiz=submission.quiz,
+            )
+        ).order_by('recorded_at', 'id')
+    )
+
     return render(request, 'quiz/instructor_submission_detail.html', {
         'submission': submission,
         'quiz': submission.quiz,
@@ -2497,6 +2731,8 @@ def instructor_submission_detail(request, submission_id):
         'total_questions': total_questions,
         'is_dsa_valid': is_dsa_valid,
         'dsa_status': dsa_status,
+        'focus_events': focus_events,
+        'focus_event_count': len(focus_events),
     })
 
 

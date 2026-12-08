@@ -31,6 +31,7 @@
 
         <div class="exam-review-note">
             <strong>Flexible Review:</strong> You can answer and revise any question in any order before final submission.
+            Page visibility and focus activity are monitored while this examination is active.
         </div>
 
         <div id="session-expired-banner" class="alert alert-danger exam-session-banner" role="alert">
@@ -135,6 +136,31 @@
         </div>
     </form>
 
+    <!-- Dismissible Examination Focus-Loss Warning Dialog -->
+    <div id="focus-warning-modal"
+         class="exam-warning-backdrop"
+         role="dialog"
+         aria-modal="true"
+         aria-labelledby="focus-warning-title"
+         aria-describedby="focus-warning-message"
+         hidden>
+        <div class="exam-warning-dialog">
+            <div class="exam-warning-dialog__header">
+                <span class="exam-warning-dialog__icon" aria-hidden="true">!</span>
+                <h2 id="focus-warning-title" class="exam-warning-dialog__title">Examination Warning</h2>
+            </div>
+            <p id="focus-warning-message" class="exam-warning-dialog__body">
+                Your examination page lost focus. Please remain on the examination page while completing your examination.
+            </p>
+            <p id="focus-warning-status" class="exam-warning-dialog__status" aria-live="polite"></p>
+            <div class="exam-warning-dialog__actions">
+                <button type="button" id="focus-warning-dismiss" class="btn btn-primary">
+                    Continue Examination
+                </button>
+            </div>
+        </div>
+    </div>
+
 </div>
 
 <script>
@@ -143,6 +169,8 @@
     var sessionExpired = false;
     var autosaveTimer = null;
     var autosaveController = null;
+    var pendingBlurTimer = null;
+    var focusRetryTimer = null;
 
     var timerDisplay = document.getElementById('timer-display');
     var timerBox = document.getElementById('timer-box');
@@ -163,9 +191,21 @@
         }
     }
 
+    function cancelPendingFocusTimers() {
+        if (pendingBlurTimer) {
+            clearTimeout(pendingBlurTimer);
+            pendingBlurTimer = null;
+        }
+        if (focusRetryTimer) {
+            clearTimeout(focusRetryTimer);
+            focusRetryTimer = null;
+        }
+    }
+
     function showSessionExpiredWarning(message, loginUrl) {
         sessionExpired = true;
         cancelPendingAutosaves();
+        cancelPendingFocusTimers();
         if (autosaveStatus) {
             autosaveStatus.style.color = '#991B1B';
             autosaveStatus.textContent = 'Session expired - auto-save paused';
@@ -190,6 +230,7 @@
             timerBox.classList.add('is-urgent');
             isSubmitting = true;
             cancelPendingAutosaves();
+            cancelPendingFocusTimers();
             alert("Examination time has expired! Your answers are being automatically submitted.");
 
             var submitInput = document.createElement('input');
@@ -222,6 +263,10 @@
     quizForm.addEventListener('submit', function() {
         isSubmitting = true;
         cancelPendingAutosaves();
+        cancelPendingFocusTimers();
+        if (typeof flushFocusQueue === 'function') {
+            flushFocusQueue(true);
+        }
     });
 
     // Event-driven answer auto-save on genuine student input (no idle background polling)
@@ -334,5 +379,365 @@
             return msg;
         }
     });
+
+    // =========================================================================
+    // Examination Focus-Loss Detection & Reliable Server-Confirmed Recording
+    // =========================================================================
+    (function() {
+        var focusEventUrl = "{% url 'record_quiz_focus_event' quiz.id %}";
+        var attemptId = {{ attempt.id }};
+        var focusStorageKey = 'securitquiz_focus_queue_attempt_' + attemptId;
+        var BLUR_GRACE_MS = 350;
+        var MAX_QUEUED_EVENTS = 50;
+
+        var warningModal = document.getElementById('focus-warning-modal');
+        var warningMessage = document.getElementById('focus-warning-message');
+        var warningStatus = document.getElementById('focus-warning-status');
+        var warningDismissBtn = document.getElementById('focus-warning-dismiss');
+
+        var isAway = false;
+        var activeIncident = null;
+        var attemptLimitReached = false;
+        var rateLimitUntil = 0;
+        var inFlightEventIds = {};
+        var fallbackQueue = [];
+
+        function getCsrfToken() {
+            var input = quizForm ? quizForm.querySelector('input[name="csrfmiddlewaretoken"]') : null;
+            return input ? input.value : '';
+        }
+
+        function generateEventUuid() {
+            if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+                return window.crypto.randomUUID();
+            }
+            var template = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx';
+            return template.replace(/[xy]/g, function(c) {
+                var r = (Math.random() * 16) | 0;
+                var v = c === 'x' ? r : ((r & 0x3) | 0x8);
+                return v.toString(16);
+            });
+        }
+
+        function readFocusQueue() {
+            try {
+                var raw = window.sessionStorage.getItem(focusStorageKey);
+                if (!raw) return fallbackQueue.slice();
+                var parsed = JSON.parse(raw);
+                if (!Array.isArray(parsed)) return [];
+                fallbackQueue = parsed.filter(function(item) {
+                    return typeof item === 'string' && item.length > 0;
+                }).slice(0, MAX_QUEUED_EVENTS);
+                return fallbackQueue.slice();
+            } catch (e) {
+                return fallbackQueue.slice();
+            }
+        }
+
+        function writeFocusQueue(queue) {
+            var sanitized = queue.slice(0, MAX_QUEUED_EVENTS);
+            fallbackQueue = sanitized.slice();
+            try {
+                if (sanitized.length === 0) {
+                    window.sessionStorage.removeItem(focusStorageKey);
+                } else {
+                    window.sessionStorage.setItem(focusStorageKey, JSON.stringify(sanitized));
+                }
+            } catch (e) {
+                // Keep in-memory fallbackQueue when sessionStorage is unavailable
+            }
+        }
+
+        function enqueueEventId(eventId) {
+            var queue = readFocusQueue();
+            if (queue.indexOf(eventId) === -1) {
+                queue.push(eventId);
+                writeFocusQueue(queue);
+            }
+        }
+
+        function dequeueEventId(eventId) {
+            var queue = readFocusQueue().filter(function(id) {
+                return id !== eventId;
+            });
+            writeFocusQueue(queue);
+        }
+
+        function renderWarningState() {
+            if (!warningMessage || !warningStatus || !activeIncident) return;
+
+            if (activeIncident.status === 'confirmed') {
+                warningMessage.textContent =
+                    'Your examination page lost focus. This activity has been recorded. ' +
+                    'Please remain on the examination page while completing your examination.';
+                warningStatus.textContent = '';
+                warningStatus.className = 'exam-warning-dialog__status';
+            } else if (activeIncident.status === 'rate_limited') {
+                warningMessage.textContent =
+                    'Your examination page lost focus. Please remain on the examination page while completing your examination.';
+                warningStatus.textContent =
+                    'Recording is temporarily delayed and will retry automatically.';
+                warningStatus.className = 'exam-warning-dialog__status is-pending';
+            } else if (activeIncident.status === 'limit_reached') {
+                warningMessage.textContent =
+                    'Your examination page lost focus. Please remain on the examination page while completing your examination.';
+                warningStatus.textContent =
+                    'This activity could not be confirmed because the maximum event limit for this examination attempt was reached.';
+                warningStatus.className = 'exam-warning-dialog__status is-unconfirmed';
+            } else if (activeIncident.status === 'error') {
+                warningMessage.textContent =
+                    'Your examination page lost focus. Please remain on the examination page while completing your examination.';
+                warningStatus.textContent =
+                    'Unable to confirm recording due to a connection issue. It will retry automatically.';
+                warningStatus.className = 'exam-warning-dialog__status is-unconfirmed';
+            } else {
+                warningMessage.textContent =
+                    'Your examination page lost focus. Please remain on the examination page while completing your examination.';
+                warningStatus.textContent = 'Syncing examination activity...';
+                warningStatus.className = 'exam-warning-dialog__status is-pending';
+            }
+        }
+
+        function openFocusWarningModal() {
+            if (!warningModal) return;
+            renderWarningState();
+            warningModal.hidden = false;
+            if (warningDismissBtn) {
+                warningDismissBtn.focus();
+            }
+        }
+
+        function closeFocusWarningModal() {
+            if (!warningModal) return;
+            warningModal.hidden = true;
+        }
+
+        if (warningDismissBtn) {
+            warningDismissBtn.addEventListener('click', closeFocusWarningModal);
+        }
+
+        function scheduleRateLimitRetry(retryAfterSeconds) {
+            if (isSubmitting || sessionExpired || attemptLimitReached) return;
+            var delayMs = Math.max(1000, (parseInt(retryAfterSeconds, 10) || 60) * 1000);
+            rateLimitUntil = Date.now() + delayMs;
+            if (focusRetryTimer) {
+                clearTimeout(focusRetryTimer);
+            }
+            focusRetryTimer = setTimeout(function() {
+                focusRetryTimer = null;
+                rateLimitUntil = 0;
+                flushFocusQueue(false);
+            }, delayMs);
+        }
+
+        function sendFocusEvent(eventId, useKeepalive) {
+            if (sessionExpired || attemptLimitReached) return;
+            if (inFlightEventIds[eventId]) return;
+
+            inFlightEventIds[eventId] = true;
+
+            fetch(focusEventUrl, {
+                method: 'POST',
+                keepalive: !!useKeepalive,
+                credentials: 'same-origin',
+                redirect: 'manual',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': getCsrfToken(),
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'Accept': 'application/json'
+                },
+                body: JSON.stringify({
+                    attempt_id: attemptId,
+                    event_id: eventId
+                })
+            })
+            .then(function(res) {
+                delete inFlightEventIds[eventId];
+
+                if (res.type === 'opaqueredirect' || res.status === 0) {
+                    if (!isSubmitting) {
+                        showSessionExpiredWarning(
+                            'Your session expired or was redirected to login. Please log in again to continue your examination.',
+                            "{% url 'login' %}"
+                        );
+                    }
+                    return;
+                }
+
+                var contentType = res.headers.get('content-type') || '';
+                if (contentType.indexOf('application/json') === -1) {
+                    if (activeIncident && activeIncident.eventId === eventId) {
+                        activeIncident.status = 'error';
+                        renderWarningState();
+                    }
+                    return;
+                }
+
+                return res.json().then(function(data) {
+                    if (res.status === 401 || (data && (data.status === 'session_expired' || data.status === 'session_revoked'))) {
+                        if (!isSubmitting) {
+                            showSessionExpiredWarning(
+                                (data && data.message) || 'Your session has expired. Please log in again.',
+                                (data && data.login_url) || "{% url 'login' %}"
+                            );
+                        }
+                        return;
+                    }
+
+                    if ((res.status === 200 || res.status === 201) && data && data.recorded === true) {
+                        dequeueEventId(eventId);
+                        if (activeIncident && activeIncident.eventId === eventId) {
+                            activeIncident.status = 'confirmed';
+                            renderWarningState();
+                        }
+                        return;
+                    }
+
+                    if (res.status === 429 && data && data.status === 'rate_limited') {
+                        // Preserve pending event IDs in sessionStorage and retry after window
+                        if (activeIncident && activeIncident.eventId === eventId) {
+                            activeIncident.status = 'rate_limited';
+                            renderWarningState();
+                        }
+                        scheduleRateLimitRetry(data.retry_after_seconds);
+                        return;
+                    }
+
+                    if (res.status === 429 && data && data.status === 'limit_reached') {
+                        // Stop retrying events once the per-attempt maximum cap is reached
+                        attemptLimitReached = true;
+                        if (focusRetryTimer) {
+                            clearTimeout(focusRetryTimer);
+                            focusRetryTimer = null;
+                        }
+                        writeFocusQueue([]);
+                        if (activeIncident && activeIncident.eventId === eventId) {
+                            activeIncident.status = 'limit_reached';
+                            renderWarningState();
+                        }
+                        return;
+                    }
+
+                    if (res.status === 409) {
+                        // Attempt already finalized; clear queue
+                        writeFocusQueue([]);
+                        return;
+                    }
+
+                    if (res.status === 400 || res.status === 403 || res.status === 404) {
+                        dequeueEventId(eventId);
+                        if (activeIncident && activeIncident.eventId === eventId) {
+                            activeIncident.status = 'error';
+                            renderWarningState();
+                        }
+                        return;
+                    }
+
+                    if (activeIncident && activeIncident.eventId === eventId) {
+                        activeIncident.status = 'error';
+                        renderWarningState();
+                    }
+                });
+            })
+            .catch(function() {
+                delete inFlightEventIds[eventId];
+                if (activeIncident && activeIncident.eventId === eventId && activeIncident.status !== 'confirmed') {
+                    activeIncident.status = 'error';
+                    renderWarningState();
+                }
+            });
+        }
+
+        function flushFocusQueue(useKeepalive) {
+            if (sessionExpired || attemptLimitReached) return;
+            if (!useKeepalive && rateLimitUntil > Date.now()) return;
+            var queue = readFocusQueue();
+            for (var i = 0; i < queue.length; i++) {
+                sendFocusEvent(queue[i], useKeepalive);
+            }
+        }
+        window.flushFocusQueue = flushFocusQueue;
+
+        function beginFocusLossIncident() {
+            if (isAway || isSubmitting || sessionExpired) return;
+            isAway = true;
+
+            if (attemptLimitReached) {
+                activeIncident = {
+                    eventId: null,
+                    status: 'limit_reached',
+                    warningShown: false
+                };
+                return;
+            }
+
+            var eventId = generateEventUuid();
+            activeIncident = {
+                eventId: eventId,
+                status: 'pending',
+                warningShown: false
+            };
+
+            enqueueEventId(eventId);
+            sendFocusEvent(eventId, true);
+        }
+
+        function handlePossibleReturn() {
+            if (pendingBlurTimer) {
+                clearTimeout(pendingBlurTimer);
+                pendingBlurTimer = null;
+            }
+            if (!isAway || isSubmitting || sessionExpired) return;
+            if (document.visibilityState !== 'visible') return;
+            if (typeof document.hasFocus === 'function' && !document.hasFocus()) return;
+
+            isAway = false;
+            if (activeIncident && !activeIncident.warningShown) {
+                activeIncident.warningShown = true;
+                openFocusWarningModal();
+            }
+            flushFocusQueue(false);
+        }
+
+        document.addEventListener('visibilitychange', function() {
+            if (document.visibilityState === 'hidden') {
+                if (pendingBlurTimer) {
+                    clearTimeout(pendingBlurTimer);
+                    pendingBlurTimer = null;
+                }
+                beginFocusLossIncident();
+            } else if (document.visibilityState === 'visible') {
+                handlePossibleReturn();
+            }
+        });
+
+        // Secondary signal for Alt+Tab / multi-window switching while page stays visible.
+        // Intentionally active even when the Examination Warning dialog is open;
+        // duplicate incidents are prevented by the shared `isAway` state machine.
+        window.addEventListener('blur', function() {
+            if (isAway || isSubmitting || sessionExpired) return;
+            if (pendingBlurTimer) {
+                clearTimeout(pendingBlurTimer);
+            }
+            pendingBlurTimer = setTimeout(function() {
+                pendingBlurTimer = null;
+                if (isAway || isSubmitting || sessionExpired) return;
+                if (typeof document.hasFocus === 'function' && document.hasFocus()) return;
+                beginFocusLossIncident();
+            }, BLUR_GRACE_MS);
+        });
+
+        window.addEventListener('focus', function() {
+            handlePossibleReturn();
+        });
+
+        window.addEventListener('online', function() {
+            flushFocusQueue(false);
+        });
+
+        // Recover and deliver any pending event IDs preserved across page reloads
+        flushFocusQueue(false);
+    })();
 </script>
 {% endblock %}

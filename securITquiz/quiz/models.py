@@ -652,6 +652,68 @@ class QuizAttempt(models.Model):
         return f"Attempt: {self.student.username} on {self.quiz.title} (Completed: {self.is_completed})"
 
 
+class ExamFocusEvent(models.Model):
+    """
+    Stores per-attempt examination focus-loss activity records separately from
+    administrator SecurityLog and general AuditLog tables.
+
+    Timestamps are server-generated in UTC (representing server receipt time)
+    and rendered in Philippine Time (Asia/Manila) on the instructor review page.
+    Focus-loss events are monitoring indicators, not confirmation of misconduct.
+    """
+    MAX_EVENTS_PER_ATTEMPT = 50
+    MAX_EVENTS_PER_MINUTE = 10
+    RATE_LIMIT_WINDOW_SECONDS = 60
+
+    student = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='exam_focus_events',
+    )
+    quiz = models.ForeignKey(
+        Quiz,
+        on_delete=models.CASCADE,
+        related_name='focus_events',
+    )
+    attempt = models.ForeignKey(
+        QuizAttempt,
+        on_delete=models.CASCADE,
+        related_name='focus_events',
+    )
+    submission = models.ForeignKey(
+        QuizSubmission,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='focus_events',
+    )
+    client_event_id = models.CharField(
+        max_length=64,
+        help_text="Canonical client-generated UUID per focus-loss incident for idempotent deduplication.",
+    )
+    recorded_at = models.DateTimeField(
+        auto_now_add=True,
+        db_index=True,
+        help_text="Server-generated UTC timestamp when the focus-loss event was recorded.",
+    )
+
+    class Meta:
+        ordering = ['recorded_at', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['attempt', 'client_event_id'],
+                name='unique_focus_event_per_attempt_client_id',
+            )
+        ]
+        indexes = [
+            models.Index(fields=['attempt', 'recorded_at']),
+            models.Index(fields=['submission', 'recorded_at']),
+        ]
+
+    def __str__(self):
+        return f"FocusEvent #{self.id}: {self.student.username} on {self.quiz.title} ({self.recorded_at})"
+
+
 class SecurityLog(models.Model):
     username_attempted = models.CharField(max_length=150)
     ip_address = models.GenericIPAddressField()

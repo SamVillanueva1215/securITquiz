@@ -7722,3 +7722,565 @@ class UAEmailValidationAndImmediateInstructorAccessTests(TestCase):
         )
         legacy_unrestricted.refresh_from_db()
         self.assertFalse(legacy_unrestricted.is_active)
+
+
+class ExamFocusLossMonitoringTests(TestCase):
+    """
+    Comprehensive tests for browser-based examination focus-loss detection,
+    server-side idempotent recording, rate/attempt limits, strict separation from
+    administrator SecurityLog/AuditLog, instructor Results/Review integration,
+    and backend authorization.
+    """
+
+    def setUp(self):
+        self.student_group, _ = Group.objects.get_or_create(name='Student')
+        self.instructor_group, _ = Group.objects.get_or_create(name='Instructor')
+        self.admin_group, _ = Group.objects.get_or_create(name='Administrator')
+
+        self.section = Section.objects.create(
+            name='BSIT-4A',
+            academic_year='2026-2027',
+            is_active=True,
+        )
+
+        self.instructor = User.objects.create_user(
+            username='focus_inst',
+            email='focus.inst@ua.edu.ph',
+            password='Str0ngUA!Pass2026',
+        )
+        self.instructor.groups.add(self.instructor_group)
+        self.inst_profile = InstructorProfile.objects.create(
+            user=self.instructor,
+            full_name='Prof. Focus Monitor',
+            status='APPROVED',
+        )
+
+        self.other_instructor = User.objects.create_user(
+            username='focus_other_inst',
+            email='focus.other@ua.edu.ph',
+            password='Str0ngUA!Pass2026',
+        )
+        self.other_instructor.groups.add(self.instructor_group)
+        InstructorProfile.objects.create(
+            user=self.other_instructor,
+            full_name='Prof. Other Instructor',
+            status='APPROVED',
+        )
+
+        self.subject = Subject.objects.create(
+            code='IAS401',
+            name='Information Assurance',
+            is_active=True,
+        )
+        self.subject.instructors.add(self.inst_profile)
+
+        self.student_a = User.objects.create_user(
+            username='focus_stu_a',
+            email='focus.a.student@ua.edu.ph',
+            password='Str0ngUA!Pass2026',
+        )
+        self.student_a.groups.add(self.student_group)
+        self.profile_a = StudentProfile.objects.create(
+            user=self.student_a,
+            full_name='Alice Focus Student',
+            student_id='FOC-001',
+            section=self.section,
+        )
+        self.profile_a.enrolled_subjects.add(self.subject)
+
+        self.student_b = User.objects.create_user(
+            username='focus_stu_b',
+            email='focus.b.student@ua.edu.ph',
+            password='Str0ngUA!Pass2026',
+        )
+        self.student_b.groups.add(self.student_group)
+        self.profile_b = StudentProfile.objects.create(
+            user=self.student_b,
+            full_name='Bob Clean Student',
+            student_id='FOC-002',
+            section=self.section,
+        )
+        self.profile_b.enrolled_subjects.add(self.subject)
+
+        self.quiz = Quiz.objects.create(
+            title='Midterm Focus Exam',
+            description='Monitored midterm examination.',
+            time_limit_minutes=30,
+            deadline=timezone.now() + timedelta(days=2),
+            access_pin='FOC123',
+            created_by=self.instructor,
+            subject=self.subject,
+            is_active=True,
+        )
+        self.quiz.sections.add(self.section)
+        self.question = Question.objects.create(
+            quiz=self.quiz,
+            question_text='TLS provides transport-layer encryption.',
+            question_type='TF',
+            option_a='True',
+            option_b='False',
+            correct_answer='True',
+        )
+
+    def _start_exam_session(self, student, quiz=None, client=None):
+        quiz = quiz or self.quiz
+        if client is None:
+            client = Client()
+            client.force_login(student)
+        pin_res = client.post(
+            reverse('verify_quiz_pin', args=[quiz.id]),
+            {'access_pin': quiz.access_pin},
+        )
+        self.assertRedirects(pin_res, reverse('take_quiz', args=[quiz.id]), fetch_redirect_response=False)
+        take_res = client.get(reverse('take_quiz', args=[quiz.id]))
+        self.assertEqual(take_res.status_code, 200)
+        attempt = QuizAttempt.objects.get(student=student, quiz=quiz)
+        return client, attempt, take_res
+
+    def test_01_record_single_multiple_and_idempotent_duplicate_events(self):
+        import uuid
+        from quiz.models import ExamFocusEvent
+
+        client, attempt, _ = self._start_exam_session(self.student_a)
+        audit_count_before = AuditLog.objects.count()
+        seclog_count_before = SecurityLog.objects.count()
+
+        event_id_1 = str(uuid.uuid4())
+        event_id_2 = str(uuid.uuid4())
+
+        # 1. Single focus-loss event produces 1 record with server-generated UTC timestamp
+        before_post = timezone.now()
+        res1 = client.post(
+            reverse('record_quiz_focus_event', args=[self.quiz.id]),
+            data=json.dumps({
+                'attempt_id': attempt.id,
+                'event_id': event_id_1,
+                'recorded_at': '2000-01-01T00:00:00Z',  # must be ignored by server
+            }),
+            content_type='application/json',
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        after_post = timezone.now()
+
+        self.assertEqual(res1.status_code, 201)
+        self.assertEqual(res1.json()['status'], 'recorded')
+        self.assertTrue(res1.json()['recorded'])
+        self.assertEqual(ExamFocusEvent.objects.filter(attempt=attempt).count(), 1)
+
+        ev1 = ExamFocusEvent.objects.get(attempt=attempt, client_event_id=event_id_1)
+        self.assertEqual(ev1.student, self.student_a)
+        self.assertEqual(ev1.quiz, self.quiz)
+        self.assertEqual(ev1.attempt, attempt)
+        self.assertIsNone(ev1.submission)
+        self.assertGreaterEqual(ev1.recorded_at, before_post)
+        self.assertLessEqual(ev1.recorded_at, after_post)
+
+        # 2. Repeated delivery (including uppercase UUID) is idempotent and creates no duplicate
+        res1_dup = client.post(
+            reverse('record_quiz_focus_event', args=[self.quiz.id]),
+            data=json.dumps({
+                'attempt_id': attempt.id,
+                'event_id': event_id_1.upper(),
+            }),
+            content_type='application/json',
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(res1_dup.status_code, 200)
+        self.assertEqual(res1_dup.json()['status'], 'duplicate')
+        self.assertTrue(res1_dup.json()['recorded'])
+        self.assertEqual(ExamFocusEvent.objects.filter(attempt=attempt).count(), 1)
+
+        # 3. Second distinct occurrence creates a second separate record
+        res2 = client.post(
+            reverse('record_quiz_focus_event', args=[self.quiz.id]),
+            data=json.dumps({
+                'attempt_id': attempt.id,
+                'event_id': event_id_2,
+            }),
+            content_type='application/json',
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(res2.status_code, 201)
+        self.assertEqual(ExamFocusEvent.objects.filter(attempt=attempt).count(), 2)
+
+        # 4. Strict separation: zero writes to AuditLog or SecurityLog
+        self.assertEqual(AuditLog.objects.count(), audit_count_before)
+        self.assertEqual(SecurityLog.objects.count(), seclog_count_before)
+
+    def test_02_validation_csrf_and_invalid_or_finalized_attempt_rejected(self):
+        import uuid
+        from quiz.models import ExamFocusEvent
+
+        client_a, attempt_a, _ = self._start_exam_session(self.student_a)
+        client_b, attempt_b, _ = self._start_exam_session(self.student_b)
+
+        # Missing or malformed event_id UUID -> 400
+        for bad_id in ('', 'not-a-uuid', '12345', '   '):
+            res = client_a.post(
+                reverse('record_quiz_focus_event', args=[self.quiz.id]),
+                data=json.dumps({'attempt_id': attempt_a.id, 'event_id': bad_id}),
+                content_type='application/json',
+            )
+            self.assertEqual(res.status_code, 400)
+
+        # Unrelated / other student's attempt_id -> 403
+        res_other_attempt = client_a.post(
+            reverse('record_quiz_focus_event', args=[self.quiz.id]),
+            data=json.dumps({'attempt_id': attempt_b.id, 'event_id': str(uuid.uuid4())}),
+            content_type='application/json',
+        )
+        self.assertEqual(res_other_attempt.status_code, 403)
+
+        # Malformed attempt_id -> 400
+        res_bad_attempt = client_a.post(
+            reverse('record_quiz_focus_event', args=[self.quiz.id]),
+            data=json.dumps({'attempt_id': 'abc', 'event_id': str(uuid.uuid4())}),
+            content_type='application/json',
+        )
+        self.assertEqual(res_bad_attempt.status_code, 400)
+
+        # Missing PIN session -> 403
+        sess_a = client_a.session
+        sess_a.pop(f'pin_verified_quiz_{self.quiz.id}', None)
+        sess_a.pop(f'verified_quiz_{self.quiz.id}_user_{self.student_a.id}', None)
+        sess_a.save()
+        res_nopin = client_a.post(
+            reverse('record_quiz_focus_event', args=[self.quiz.id]),
+            data=json.dumps({'attempt_id': attempt_a.id, 'event_id': str(uuid.uuid4())}),
+            content_type='application/json',
+        )
+        self.assertEqual(res_nopin.status_code, 403)
+        # Restore PIN session for subsequent checks
+        sess_a = client_a.session
+        sess_a[f'pin_verified_quiz_{self.quiz.id}'] = True
+        sess_a.save()
+
+        # CSRF enforcement rejects POST without valid CSRF token
+        ActiveSession.objects.filter(user=self.student_a).delete()
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client.force_login(self.student_a)
+        sess = csrf_client.session
+        sess[f'pin_verified_quiz_{self.quiz.id}'] = True
+        sess.save()
+        res_no_csrf = csrf_client.post(
+            reverse('record_quiz_focus_event', args=[self.quiz.id]),
+            data=json.dumps({'attempt_id': attempt_a.id, 'event_id': str(uuid.uuid4())}),
+            content_type='application/json',
+        )
+        self.assertEqual(res_no_csrf.status_code, 403)
+        ActiveSession.objects.filter(user=self.student_a).delete()
+
+        # Expired attempt timer -> 400
+        attempt_b.deadline = timezone.now() - timedelta(seconds=10)
+        attempt_b.save(update_fields=['deadline'])
+        res_expired = client_b.post(
+            reverse('record_quiz_focus_event', args=[self.quiz.id]),
+            data=json.dumps({'attempt_id': attempt_b.id, 'event_id': str(uuid.uuid4())}),
+            content_type='application/json',
+        )
+        self.assertEqual(res_expired.status_code, 400)
+        self.assertEqual(res_expired.json()['status'], 'expired')
+
+        # Finalized attempt cannot receive new events -> 409
+        attempt_a.is_completed = True
+        attempt_a.save(update_fields=['is_completed'])
+        res_finalized = client_a.post(
+            reverse('record_quiz_focus_event', args=[self.quiz.id]),
+            data=json.dumps({'attempt_id': attempt_a.id, 'event_id': str(uuid.uuid4())}),
+            content_type='application/json',
+        )
+        self.assertEqual(res_finalized.status_code, 409)
+        self.assertEqual(res_finalized.json()['status'], 'finalized')
+        self.assertEqual(ExamFocusEvent.objects.count(), 0)
+
+    def test_03_rate_limit_and_max_attempt_cap_distinguished_and_retries_remain_idempotent(self):
+        import uuid
+        from unittest.mock import patch
+        from quiz.models import ExamFocusEvent
+
+        client_a, attempt_a, _ = self._start_exam_session(self.student_a)
+        url = reverse('record_quiz_focus_event', args=[self.quiz.id])
+
+        # 1. Per-minute rate limit returns 429 with status='rate_limited' & retry_after_seconds
+        first_id = str(uuid.uuid4())
+        with patch.object(ExamFocusEvent, 'MAX_EVENTS_PER_MINUTE', 2), \
+             patch.object(ExamFocusEvent, 'MAX_EVENTS_PER_ATTEMPT', 10):
+            r1 = client_a.post(
+                url,
+                data=json.dumps({'attempt_id': attempt_a.id, 'event_id': first_id}),
+                content_type='application/json',
+            )
+            r2 = client_a.post(
+                url,
+                data=json.dumps({'attempt_id': attempt_a.id, 'event_id': str(uuid.uuid4())}),
+                content_type='application/json',
+            )
+            self.assertEqual(r1.status_code, 201)
+            self.assertEqual(r2.status_code, 201)
+
+            # 3rd new event within window -> 429 rate_limited
+            r3 = client_a.post(
+                url,
+                data=json.dumps({'attempt_id': attempt_a.id, 'event_id': str(uuid.uuid4())}),
+                content_type='application/json',
+            )
+            self.assertEqual(r3.status_code, 429)
+            self.assertEqual(r3.json()['status'], 'rate_limited')
+            self.assertFalse(r3.json()['recorded'])
+            self.assertGreaterEqual(r3.json()['retry_after_seconds'], 1)
+
+            # Idempotent retry of already-recorded event STILL returns 200 duplicate
+            r_dup = client_a.post(
+                url,
+                data=json.dumps({'attempt_id': attempt_a.id, 'event_id': first_id}),
+                content_type='application/json',
+            )
+            self.assertEqual(r_dup.status_code, 200)
+            self.assertEqual(r_dup.json()['status'], 'duplicate')
+            self.assertTrue(r_dup.json()['recorded'])
+
+        # 2. Per-attempt maximum cap returns 429 with status='limit_reached'
+        with patch.object(ExamFocusEvent, 'MAX_EVENTS_PER_ATTEMPT', 2), \
+             patch.object(ExamFocusEvent, 'MAX_EVENTS_PER_MINUTE', 10):
+            r_cap = client_a.post(
+                url,
+                data=json.dumps({'attempt_id': attempt_a.id, 'event_id': str(uuid.uuid4())}),
+                content_type='application/json',
+            )
+            self.assertEqual(r_cap.status_code, 429)
+            self.assertEqual(r_cap.json()['status'], 'limit_reached')
+            self.assertFalse(r_cap.json()['recorded'])
+
+            # Idempotent retry still succeeds even at cap
+            r_cap_dup = client_a.post(
+                url,
+                data=json.dumps({'attempt_id': attempt_a.id, 'event_id': first_id}),
+                content_type='application/json',
+            )
+            self.assertEqual(r_cap_dup.status_code, 200)
+            self.assertEqual(r_cap_dup.json()['status'], 'duplicate')
+
+    def test_04_student_ui_notice_warning_modal_and_exam_flow_preserved(self):
+        import uuid
+        from quiz.models import ExamFocusEvent
+        from quiz.crypto import verify_dsa_signature
+
+        # Pre-exam notice rendered on verify_pin.html
+        c = Client()
+        c.force_login(self.student_a)
+        res_pin_page = c.get(reverse('verify_quiz_pin', args=[self.quiz.id]))
+        self.assertEqual(res_pin_page.status_code, 200)
+        self.assertContains(res_pin_page, 'Examination Activity Notice')
+        self.assertContains(res_pin_page, 'Page visibility and focus activity are monitored')
+
+        # Active exam page renders warning dialog and JS state machine without pre-claiming recorded
+        client_a, attempt_a, take_res = self._start_exam_session(self.student_a, client=c)
+        self.assertContains(take_res, 'id="focus-warning-modal"')
+        self.assertContains(take_res, 'Examination Warning')
+        self.assertContains(take_res, 'Continue Examination')
+        self.assertContains(take_res, 'visibilitychange')
+        self.assertContains(take_res, "window.addEventListener('blur'")
+        self.assertContains(take_res, 'sessionStorage')
+        self.assertContains(take_res, 'rate_limited')
+        self.assertContains(take_res, 'limit_reached')
+
+        # Record a focus-loss event, autosave an answer, and submit normally
+        ev_id = str(uuid.uuid4())
+        r_focus = client_a.post(
+            reverse('record_quiz_focus_event', args=[self.quiz.id]),
+            data=json.dumps({'attempt_id': attempt_a.id, 'event_id': ev_id}),
+            content_type='application/json',
+        )
+        self.assertEqual(r_focus.status_code, 201)
+
+        r_auto = client_a.post(
+            reverse('save_quiz_progress', args=[self.quiz.id]),
+            {f'question_{self.question.id}': 'True'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(r_auto.status_code, 200)
+        self.assertEqual(r_auto.json()['status'], 'saved')
+
+        r_submit = client_a.post(
+            reverse('take_quiz', args=[self.quiz.id]),
+            {f'question_{self.question.id}': 'True', 'action': 'submit_all'},
+        )
+        submission = QuizSubmission.objects.get(student=self.student_a, quiz=self.quiz)
+        self.assertRedirects(r_submit, reverse('quiz_result', args=[submission.id]))
+
+        # Automatic grading, DSA v2 signature, and submission linking all intact
+        self.assertEqual(submission.score, 1.0)
+        self.assertEqual(submission.percentage, 100.0)
+        self.assertTrue(
+            verify_dsa_signature(
+                student_username=self.student_a.username,
+                quiz_id=self.quiz.id,
+                score=submission.score,
+                percentage=submission.percentage,
+                timestamp_str=submission.submitted_at.isoformat(),
+                hex_signature=submission.dsa_signature,
+                answers=submission.answers,
+                signature_version=submission.signature_version,
+            )
+        )
+        ev = ExamFocusEvent.objects.get(attempt=attempt_a, client_event_id=ev_id)
+        self.assertEqual(ev.submission, submission)
+
+    def test_05_instructor_results_indicator_review_history_timezone_and_authorization(self):
+        import uuid
+        from datetime import datetime, timezone as dt_timezone
+        from quiz.models import ExamFocusEvent
+
+        # Student A records 2 focus-loss events and submits
+        client_a, attempt_a, _ = self._start_exam_session(self.student_a)
+        ev1_id = str(uuid.uuid4())
+        ev2_id = str(uuid.uuid4())
+        self.assertEqual(
+            client_a.post(
+                reverse('record_quiz_focus_event', args=[self.quiz.id]),
+                data=json.dumps({'attempt_id': attempt_a.id, 'event_id': ev1_id}),
+                content_type='application/json',
+            ).status_code,
+            201,
+        )
+        self.assertEqual(
+            client_a.post(
+                reverse('record_quiz_focus_event', args=[self.quiz.id]),
+                data=json.dumps({'attempt_id': attempt_a.id, 'event_id': ev2_id}),
+                content_type='application/json',
+            ).status_code,
+            201,
+        )
+        client_a.post(
+            reverse('take_quiz', args=[self.quiz.id]),
+            {f'question_{self.question.id}': 'True', 'action': 'submit_all'},
+        )
+        sub_a = QuizSubmission.objects.get(student=self.student_a, quiz=self.quiz)
+
+        # Pin exact UTC timestamps (including next-day Asia/Manila rollover)
+        utc_1 = datetime(2026, 12, 8, 2, 15, 32, tzinfo=dt_timezone.utc)    # 2026-12-08 10:15:32 AM PHT
+        utc_2 = datetime(2026, 12, 8, 18, 30, 11, tzinfo=dt_timezone.utc)   # 2026-12-09 2:30:11 AM PHT
+        ev1 = ExamFocusEvent.objects.get(attempt=attempt_a, client_event_id=ev1_id)
+        ev2 = ExamFocusEvent.objects.get(attempt=attempt_a, client_event_id=ev2_id)
+        ExamFocusEvent.objects.filter(pk=ev1.pk).update(recorded_at=utc_1)
+        ExamFocusEvent.objects.filter(pk=ev2.pk).update(recorded_at=utc_2)
+
+        # Student B completes the quiz cleanly with 0 focus-loss events
+        client_b, _, _ = self._start_exam_session(self.student_b)
+        client_b.post(
+            reverse('take_quiz', args=[self.quiz.id]),
+            {f'question_{self.question.id}': 'True', 'action': 'submit_all'},
+        )
+        sub_b = QuizSubmission.objects.get(student=self.student_b, quiz=self.quiz)
+
+        # Another quiz for Student A with its own focus-loss event (must NOT leak into self.quiz review)
+        other_quiz = Quiz.objects.create(
+            title='Other Separate Exam',
+            time_limit_minutes=20,
+            deadline=timezone.now() + timedelta(days=2),
+            access_pin='OTH123',
+            created_by=self.instructor,
+            subject=self.subject,
+            is_active=True,
+        )
+        other_quiz.sections.add(self.section)
+        Question.objects.create(
+            quiz=other_quiz,
+            question_text='Other Q1',
+            question_type='TF',
+            option_a='True',
+            option_b='False',
+            correct_answer='True',
+        )
+        c_other, other_attempt, _ = self._start_exam_session(
+            self.student_a,
+            quiz=other_quiz,
+            client=client_a,
+        )
+        self.assertEqual(
+            c_other.post(
+                reverse('record_quiz_focus_event', args=[other_quiz.id]),
+                data=json.dumps({'attempt_id': other_attempt.id, 'event_id': str(uuid.uuid4())}),
+                content_type='application/json',
+            ).status_code,
+            201,
+        )
+
+        # 1. Instructor Quiz Results page shows '!' indicator ONLY once (for Student A) and preserves Review links
+        c_inst = Client()
+        c_inst.force_login(self.instructor)
+        res_results = c_inst.get(reverse('instructor_quiz_results', args=[self.quiz.id]))
+        self.assertEqual(res_results.status_code, 200)
+        self.assertContains(res_results, 'class="focus-alert-indicator"', count=1)
+        self.assertContains(res_results, 'title="Focus-loss activity detected"', count=1)
+        self.assertContains(res_results, reverse('instructor_submission_detail', args=[sub_a.id]))
+        self.assertContains(res_results, reverse('instructor_submission_detail', args=[sub_b.id]))
+
+        # 2. Instructor Review page for Student A shows Examination Activity in Asia/Manila time (strictly 2 events)
+        res_review_a = c_inst.get(reverse('instructor_submission_detail', args=[sub_a.id]))
+        self.assertEqual(res_review_a.status_code, 200)
+        self.assertContains(res_review_a, 'Examination Activity')
+        self.assertContains(res_review_a, 'Total focus-loss events: 2')
+        self.assertContains(res_review_a, 'Event #1')
+        self.assertContains(res_review_a, 'Event #2')
+        self.assertNotContains(res_review_a, 'Event #3')
+        self.assertContains(res_review_a, 'December 8, 2026, 10:15:32 AM')
+        self.assertContains(res_review_a, 'December 9, 2026, 2:30:11 AM')
+        self.assertNotContains(res_review_a, 'No focus-loss activity recorded.')
+
+        # Underlying DB timestamps remain UTC
+        ev1.refresh_from_db()
+        ev2.refresh_from_db()
+        self.assertEqual(ev1.recorded_at, utc_1)
+        self.assertEqual(ev2.recorded_at, utc_2)
+
+        # 3. Instructor Review page for Student B shows empty-state message
+        res_review_b = c_inst.get(reverse('instructor_submission_detail', args=[sub_b.id]))
+        self.assertEqual(res_review_b.status_code, 200)
+        self.assertContains(res_review_b, 'Examination Activity')
+        self.assertContains(res_review_b, 'No focus-loss activity recorded.')
+        self.assertNotContains(res_review_b, 'Event #1')
+
+        # 4. Authorization: unauthorized instructor and students receive HTTP 403
+        c_other_inst = Client()
+        c_other_inst.force_login(self.other_instructor)
+        self.assertEqual(c_other_inst.get(reverse('instructor_quiz_results', args=[self.quiz.id])).status_code, 403)
+        self.assertEqual(c_other_inst.get(reverse('instructor_submission_detail', args=[sub_a.id])).status_code, 403)
+
+        self.assertEqual(client_a.get(reverse('instructor_quiz_results', args=[self.quiz.id])).status_code, 403)
+        self.assertEqual(client_a.get(reverse('instructor_submission_detail', args=[sub_a.id])).status_code, 403)
+
+        self.assertEqual(client_b.get(reverse('instructor_submission_detail', args=[sub_a.id])).status_code, 403)
+
+    def test_06_focus_event_does_not_extend_idle_session_and_returns_json_401_when_expired(self):
+        import uuid
+        from quiz.models import ExamFocusEvent
+
+        client_a, attempt_a, _ = self._start_exam_session(self.student_a)
+        active_sess = ActiveSession.objects.get(user=self.student_a)
+
+        # Set last_activity 90 seconds in the past (unexpired, >30s update window)
+        past_activity = timezone.now() - timedelta(seconds=90)
+        ActiveSession.objects.filter(pk=active_sess.pk).update(last_activity=past_activity)
+
+        res_ok = client_a.post(
+            reverse('record_quiz_focus_event', args=[self.quiz.id]),
+            data=json.dumps({'attempt_id': attempt_a.id, 'event_id': str(uuid.uuid4())}),
+            content_type='application/json',
+        )
+        self.assertEqual(res_ok.status_code, 201)
+        active_sess.refresh_from_db()
+        self.assertEqual(active_sess.last_activity, past_activity)
+
+        # Expire the active session -> endpoint returns JSON 401 (no HTML redirect)
+        ActiveSession.objects.filter(pk=active_sess.pk).update(
+            last_activity=timezone.now() - timedelta(hours=2)
+        )
+        res_exp = client_a.post(
+            reverse('record_quiz_focus_event', args=[self.quiz.id]),
+            data=json.dumps({'attempt_id': attempt_a.id, 'event_id': str(uuid.uuid4())}),
+            content_type='application/json',
+        )
+        self.assertEqual(res_exp.status_code, 401)
+        self.assertEqual(res_exp.json()['status'], 'session_expired')
+        self.assertEqual(ExamFocusEvent.objects.filter(attempt=attempt_a).count(), 1)

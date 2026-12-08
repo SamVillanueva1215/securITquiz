@@ -130,8 +130,14 @@
                 {% for item in submissions_with_status %}
                 <tr>
                     <td>
-                        <div class="table-cell-title">
-                            {{ item.submission.student.student_profile.full_name|default:item.submission.student.username }}
+                        <div class="table-cell-title table-cell-title--with-flag">
+                            <span>{{ item.submission.student.student_profile.full_name|default:item.submission.student.username }}</span>
+                            {% if item.focus_event_count > 0 %}
+                                <span class="focus-alert-indicator"
+                                      title="Focus-loss activity detected"
+                                      aria-label="Focus-loss activity detected"
+                                      role="img">!</span>
+                            {% endif %}
                         </div>
                         <div class="table-cell-meta">@{{ item.submission.student.username }}</div>
                     </td>
