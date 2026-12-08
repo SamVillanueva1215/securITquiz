@@ -234,7 +234,8 @@ def register(request):
 def register_instructor(request):
     """
     Public instructor registration endpoint.
-    Newly registered instructors automatically receive an InstructorProfile with PENDING status.
+    Validates official @ua.edu.ph instructor email format and initializes an
+    authorized InstructorProfile so the instructor can access their dashboard immediately.
     Guards against unauthorized public administrator registration attempts
     and blocks authenticated users from creating extra accounts or changing roles.
     """
@@ -259,13 +260,12 @@ def register_instructor(request):
                 actor_username=user.username,
                 action='INSTRUCTOR_REGISTERED',
                 ip_address=ip,
-                status='PENDING',
-                details=f"Instructor account registered (Pending Approval): {user.username} ({user.email})"
+                status='APPROVED',
+                details=f"Instructor account registered: {user.username} ({user.email})"
             )
             messages.success(
                 request,
-                'Your instructor application has been submitted successfully and is pending administrator approval. '
-                'You will not be able to access instructor features until an administrator approves your account.'
+                'Your instructor account has been created successfully! You can now log in to access the instructor dashboard.'
             )
             return redirect('login')
     else:
@@ -2139,6 +2139,20 @@ def toggle_quiz_status(request, quiz_id):
         return render(request, 'quiz/403.html', {'required_roles': ['Quiz Owner']}, status=403)
 
     if request.method == 'POST':
+        if not quiz.is_active:
+            assigned_subjects = _get_instructor_assigned_subjects(request.user)
+            if (
+                quiz.subject_id is None
+                or not quiz.subject
+                or not quiz.subject.is_active
+                or not assigned_subjects.filter(pk=quiz.subject_id).exists()
+            ):
+                messages.error(
+                    request,
+                    "Cannot activate this quiz. An active subject assigned to your instructor account is required before publishing."
+                )
+                return redirect('instructor_dashboard')
+
         quiz.is_active = not quiz.is_active
         quiz.save(update_fields=['is_active'])
 

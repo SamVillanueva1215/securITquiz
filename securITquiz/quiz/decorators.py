@@ -92,9 +92,9 @@ def instructor_required(view_func):
     Decorator that strictly enforces that the user:
     1. Is authenticated.
     2. Possesses the 'Instructor' group membership.
-    3. Has an associated InstructorProfile with status == 'APPROVED'.
+    3. Has an associated InstructorProfile with an authorized status (APPROVED or legacy PENDING).
 
-    Pending and Rejected instructors are strictly denied access with HTTP 403.
+    Rejected or invalid-status instructors are strictly denied access with HTTP 403.
     Missing InstructorProfile records are handled safely and denied access with HTTP 403.
     """
     @login_required(login_url='login')
@@ -108,7 +108,7 @@ def instructor_required(view_func):
             return _deny_with_audit(
                 request=request,
                 user=user,
-                required_roles=['Instructor (Approved)'],
+                required_roles=['Instructor'],
                 user_roles=user_roles,
                 denial_reason='Instructor role is required.',
             )
@@ -119,23 +119,21 @@ def instructor_required(view_func):
             return _deny_with_audit(
                 request=request,
                 user=user,
-                required_roles=['Instructor (Approved)'],
+                required_roles=['Instructor'],
                 user_roles=user_roles,
                 denial_reason='Instructor profile not found. Please contact an administrator.',
             )
 
-        # 3. Status approval check
+        # 3. Authorization status check (allows APPROVED and legacy PENDING; blocks REJECTED/invalid)
         if not profile.is_authorized():
             status_display = profile.get_status_display()
             reason = f"Your instructor account status is currently {status_display}."
             if profile.status == 'REJECTED' and profile.rejection_reason:
                 reason += f" Reason: {profile.rejection_reason}"
-            elif profile.status == 'PENDING':
-                reason += " Your account must be approved by an administrator before accessing instructor features."
             return _deny_with_audit(
                 request=request,
                 user=user,
-                required_roles=['Instructor (Approved)'],
+                required_roles=['Instructor'],
                 user_roles=user_roles,
                 denial_reason=reason,
                 extra_context={'instructor_status': profile.status},

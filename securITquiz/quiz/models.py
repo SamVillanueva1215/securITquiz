@@ -88,9 +88,9 @@ class Subject(models.Model):
             raise ValidationError({'code': 'Subject code cannot be blank.'})
         if not self.name:
             raise ValidationError({'name': 'Subject name cannot be blank.'})
-        if self.pk and self.instructors.exclude(status='APPROVED').exists():
+        if self.pk and self.instructors.exclude(status__in=InstructorProfile.AUTHORIZED_STATUSES).exists():
             raise ValidationError({
-                'instructors': 'Only approved instructors may be assigned to teach a subject.'
+                'instructors': 'Rejected or unauthorized instructors may not be assigned to teach a subject.'
             })
 
     def __str__(self):
@@ -165,8 +165,10 @@ class InstructorProfile(models.Model):
             )
         ]
 
+    AUTHORIZED_STATUSES = ('APPROVED', 'PENDING')
+
     def is_authorized(self):
-        return self.status == 'APPROVED'
+        return self.status in self.AUTHORIZED_STATUSES
 
     def approve(self, reviewer):
         """
@@ -220,9 +222,9 @@ class InstructorProfile(models.Model):
 
 def _validate_subject_instructors_m2m(sender, instance, action, reverse, model, pk_set, **kwargs):
     """
-    Service/model-layer enforcement ensuring only APPROVED instructors can be
-    assigned to teach a Subject (whether added via subject.instructors.add(...)
-    or instructor_profile.subjects.add(...)).
+    Service/model-layer enforcement ensuring only authorized instructors
+    (APPROVED or legacy PENDING; never REJECTED or invalid statuses) can be
+    assigned to teach a Subject.
     """
     if action != 'pre_add' or not pk_set:
         return
@@ -232,16 +234,18 @@ def _validate_subject_instructors_m2m(sender, instance, action, reverse, model, 
         if not instance.is_authorized():
             raise ValidationError(
                 f"Instructor '{instance.full_name}' has status '{instance.status}'. "
-                "Only approved instructors may be assigned to teach subjects."
+                "Rejected or unauthorized instructors may not be assigned to teach subjects."
             )
     else:
         # `instance` is a Subject; `pk_set` are InstructorProfile PKs
-        non_approved = model.objects.filter(pk__in=pk_set).exclude(status='APPROVED')
-        if non_approved.exists():
-            names = ', '.join(f"{inst.full_name} ({inst.status})" for inst in non_approved)
+        unauthorized = model.objects.filter(pk__in=pk_set).exclude(
+            status__in=InstructorProfile.AUTHORIZED_STATUSES
+        )
+        if unauthorized.exists():
+            names = ', '.join(f"{inst.full_name} ({inst.status})" for inst in unauthorized)
             raise ValidationError(
-                f"Only approved instructors may be assigned to teach a subject. "
-                f"Non-approved instructor(s): {names}."
+                f"Rejected or unauthorized instructors may not be assigned to teach a subject. "
+                f"Unauthorized instructor(s): {names}."
             )
 
 

@@ -23,7 +23,7 @@ class SubjectAdminForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         if 'instructors' in self.fields:
             self.fields['instructors'].queryset = (
-                InstructorProfile.objects.filter(status='APPROVED')
+                InstructorProfile.objects.filter(status__in=InstructorProfile.AUTHORIZED_STATUSES)
                 .select_related('user')
                 .order_by('full_name')
             )
@@ -31,10 +31,10 @@ class SubjectAdminForm(forms.ModelForm):
     def clean_instructors(self):
         instructors = self.cleaned_data.get('instructors')
         if instructors is not None:
-            non_approved = [inst for inst in instructors if inst.status != 'APPROVED']
-            if non_approved:
+            unauthorized = [inst for inst in instructors if not inst.is_authorized()]
+            if unauthorized:
                 raise forms.ValidationError(
-                    "Only approved instructors may be assigned to teach a subject."
+                    "Rejected or unauthorized instructors may not be assigned to teach a subject."
                 )
         return instructors
 
@@ -54,7 +54,7 @@ class SubjectAdmin(admin.ModelAdmin):
     def formfield_for_manytomany(self, db_field, request, **kwargs):
         if db_field.name == 'instructors':
             kwargs['queryset'] = (
-                InstructorProfile.objects.filter(status='APPROVED')
+                InstructorProfile.objects.filter(status__in=InstructorProfile.AUTHORIZED_STATUSES)
                 .select_related('user')
                 .order_by('full_name')
             )

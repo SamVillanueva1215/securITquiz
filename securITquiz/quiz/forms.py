@@ -9,6 +9,24 @@ from django.db import transaction
 from .models import Section, Subject, StudentProfile, InstructorProfile, Quiz, Question
 
 
+UA_EMAIL_DOMAIN = "ua.edu.ph"
+UA_STUDENT_LOCAL_SUFFIX = ".student"
+
+
+def _split_and_normalize_email(email):
+    """
+    Validates single-@ structure and returns (trimmed_email, lower_local_part, lower_domain).
+    """
+    cleaned = (email or "").strip()
+    normalized = cleaned.lower()
+    if normalized.count("@") != 1:
+        raise forms.ValidationError("Enter a valid university email address.")
+    local_part, domain = normalized.split("@", 1)
+    if not local_part or not domain:
+        raise forms.ValidationError("Enter a valid university email address.")
+    return cleaned, local_part, domain
+
+
 class EmailOrUsernameAuthenticationForm(AuthenticationForm):
     """
     Login form allowing students and instructors to log in using
@@ -48,7 +66,10 @@ class StudentRegistrationForm(UserCreationForm):
     )
 
     email = forms.EmailField(
-        label="University Email"
+        label="University Email",
+        widget=forms.EmailInput(attrs={
+            'placeholder': 'Enter your .student@ua.edu.ph email',
+        })
     )
 
     section = forms.ModelChoiceField(
@@ -87,7 +108,24 @@ class StudentRegistrationForm(UserCreationForm):
             self.fields["section"].widget.attrs["disabled"] = "disabled"
 
     def clean_email(self):
-        email = self.cleaned_data.get("email")
+        email, local_part, domain = _split_and_normalize_email(
+            self.cleaned_data.get("email")
+        )
+        prefix = (
+            local_part[:-len(UA_STUDENT_LOCAL_SUFFIX)]
+            if local_part.endswith(UA_STUDENT_LOCAL_SUFFIX)
+            else ""
+        )
+        if (
+            domain != UA_EMAIL_DOMAIN
+            or not local_part.endswith(UA_STUDENT_LOCAL_SUFFIX)
+            or not prefix
+            or prefix.startswith(".")
+            or prefix.endswith(".")
+        ):
+            raise forms.ValidationError(
+                "Students must register with an official UA student email ending in .student@ua.edu.ph."
+            )
 
         if User.objects.filter(email__iexact=email).exists():
             raise forms.ValidationError(
@@ -167,8 +205,9 @@ class StudentRegistrationForm(UserCreationForm):
 class InstructorRegistrationForm(UserCreationForm):
     """
     Public registration form for academic instructors.
-    Automatically assigns the Instructor role and initializes an InstructorProfile
-    with PENDING status awaiting Administrator approval.
+    Enforces official @ua.edu.ph instructor email addresses (excluding student
+    .student@ua.edu.ph addresses), assigns the Instructor role, and initializes
+    an APPROVED InstructorProfile for immediate dashboard access.
     """
     full_name = forms.CharField(
         max_length=200,
@@ -182,7 +221,7 @@ class InstructorRegistrationForm(UserCreationForm):
     email = forms.EmailField(
         label="University Email",
         widget=forms.EmailInput(attrs={
-            'placeholder': 'Enter your university email',
+            'placeholder': 'Enter your @ua.edu.ph instructor email',
             'class': 'form-control',
         })
     )
@@ -201,7 +240,18 @@ class InstructorRegistrationForm(UserCreationForm):
             field.widget.attrs.setdefault('class', 'form-control')
 
     def clean_email(self):
-        email = self.cleaned_data.get("email")
+        email, local_part, domain = _split_and_normalize_email(
+            self.cleaned_data.get("email")
+        )
+        if domain != UA_EMAIL_DOMAIN:
+            raise forms.ValidationError(
+                "Instructors must register with an official @ua.edu.ph university email address."
+            )
+
+        if local_part.endswith(UA_STUDENT_LOCAL_SUFFIX):
+            raise forms.ValidationError(
+                "Student email addresses (.student@ua.edu.ph) cannot be used for instructor registration."
+            )
 
         if User.objects.filter(email__iexact=email).exists():
             raise forms.ValidationError(
@@ -228,7 +278,7 @@ class InstructorRegistrationForm(UserCreationForm):
             InstructorProfile.objects.create(
                 user=user,
                 full_name=full_name,
-                status="PENDING"
+                status="APPROVED"
             )
 
             instructor_group, _ = Group.objects.get_or_create(
@@ -345,20 +395,34 @@ class QuizForm(forms.ModelForm):
                     self.instructor_profile = None
 
             if self.instructor_profile is not None and self.instructor_profile.is_authorized():
-                self.fields['subject'].queryset = Subject.objects.filter(
+                assigned_subjects = Subject.objects.filter(
                     is_active=True,
                     instructors=self.instructor_profile,
                 ).order_by('code', 'name')
+                self.fields['subject'].queryset = assigned_subjects
             else:
-                self.fields['subject'].queryset = Subject.objects.none()
+                assigned_subjects = Subject.objects.none()
+                self.fields['subject'].queryset = assigned_subjects
+
+            if assigned_subjects.exists():
+                self.fields['sections'].queryset = Section.objects.filter(
+                    is_active=True
+                ).order_by('name', 'academic_year')
+            elif self.instance and self.instance.pk and self.instance.subject_id is None:
+                # Preserve only existing active sections already attached to a legacy
+                # subject-less quiz without exposing arbitrary sections.
+                self.fields['sections'].queryset = self.instance.sections.filter(
+                    is_active=True
+                ).order_by('name', 'academic_year')
+            else:
+                self.fields['sections'].queryset = Section.objects.none()
         else:
             self.fields['subject'].queryset = Subject.objects.filter(
                 is_active=True
             ).order_by('code', 'name')
-
-        self.fields['sections'].queryset = Section.objects.filter(
-            is_active=True
-        ).order_by('name', 'academic_year')
+            self.fields['sections'].queryset = Section.objects.filter(
+                is_active=True
+            ).order_by('name', 'academic_year')
 
     def clean_subject(self):
         subject = self.cleaned_data.get('subject')
@@ -371,7 +435,7 @@ class QuizForm(forms.ModelForm):
                     or not self.instructor_profile.is_authorized()
                     or not subject.instructors.filter(
                         pk=self.instructor_profile.pk,
-                        status='APPROVED',
+                        status__in=InstructorProfile.AUTHORIZED_STATUSES,
                     ).exists()
                 ):
                     raise forms.ValidationError(
@@ -427,6 +491,59 @@ class QuizForm(forms.ModelForm):
         if pct < 0.0 or pct > 100.0:
             raise forms.ValidationError("Passing percentage must be between 0 and 100.")
         return pct
+
+    def clean(self):
+        cleaned_data = super().clean()
+        is_active = cleaned_data.get('is_active')
+        subject = cleaned_data.get('subject')
+        sections = cleaned_data.get('sections')
+        submitted_section_ids = (
+            set(sections.values_list('pk', flat=True))
+            if sections is not None
+            else set()
+        )
+
+        if is_active and 'subject' not in self.errors:
+            if subject is None:
+                # Grandfather only existing already-active legacy subject-less quizzes
+                # when their original subject (None) and section scope remain completely unchanged.
+                is_unchanged_legacy_active = False
+                if (
+                    'sections' not in self.errors
+                    and self.instance
+                    and self.instance.pk
+                    and self.instance.is_active
+                    and self.instance.subject_id is None
+                ):
+                    existing_section_ids = set(
+                        self.instance.sections.values_list('pk', flat=True)
+                    )
+                    if submitted_section_ids == existing_section_ids:
+                        is_unchanged_legacy_active = True
+
+                if not is_unchanged_legacy_active:
+                    raise forms.ValidationError(
+                        "Published quizzes must be assigned to one of your active subjects. "
+                        "Uncheck 'Quiz Active' to save as an inactive draft until an active subject is assigned."
+                    )
+            elif not subject.is_active:
+                raise forms.ValidationError(
+                    "Cannot publish a quiz for an inactive subject."
+                )
+            elif self.instructor is not None:
+                if (
+                    self.instructor_profile is None
+                    or not self.instructor_profile.is_authorized()
+                    or not subject.instructors.filter(
+                        pk=self.instructor_profile.pk,
+                        status__in=InstructorProfile.AUTHORIZED_STATUSES,
+                    ).exists()
+                ):
+                    raise forms.ValidationError(
+                        "You are not authorized to publish quizzes for the selected subject."
+                    )
+
+        return cleaned_data
 
 
 class PinVerificationForm(forms.Form):

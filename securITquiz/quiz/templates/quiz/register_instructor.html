@@ -13,17 +13,10 @@
         </nav>
 
         <div class="auth-card__header">
-            <span class="auth-card__eyebrow">Administrator Approval Required</span>
-            <h1 id="instructor-register-title" class="auth-card__title">Instructor Application</h1>
+            <h1 id="instructor-register-title" class="auth-card__title">Instructor Registration</h1>
             <p class="auth-card__subtitle">
-                Register for an academic instructor account. Submitted applications enter a
-                <strong>PENDING</strong> status and require Administrator review and approval
-                before instructor dashboards and quiz features become active.
+                Create your securITquiz instructor account using your official @ua.edu.ph email address.
             </p>
-        </div>
-
-        <div class="alert alert-warning auth-card__alert">
-            <strong>Approval Requirement:</strong> Once submitted, an Administrator must review and approve your account. You will not be permitted to create quizzes or view student results until approved.
         </div>
 
         {% if form.non_field_errors %}
@@ -50,7 +43,7 @@
             {% endfor %}
 
             <button type="submit" class="btn btn-primary btn-lg btn-block auth-card__submit">
-                Submit Instructor Application
+                Create Instructor Account
             </button>
         </form>
 

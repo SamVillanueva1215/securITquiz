@@ -2159,7 +2159,7 @@ class InstructorAuthorizationAndStatusTests(TestCase):
     """
     Phase 2A Tests: Instructor Access Control based on InstructorProfile status.
     - APPROVED instructors can access instructor views.
-    - PENDING instructors are denied access with HTTP 403.
+    - Existing PENDING instructors can access instructor views without DB mutation.
     - REJECTED instructors are denied access with HTTP 403.
     - Missing InstructorProfile records are handled safely and denied with HTTP 403.
     """
@@ -2216,12 +2216,12 @@ class InstructorAuthorizationAndStatusTests(TestCase):
         res = self.client.get(reverse('instructor_dashboard'))
         self.assertEqual(res.status_code, 200)
 
-    def test_pending_instructor_denied_from_dashboard(self):
+    def test_pending_instructor_can_access_dashboard(self):
         self.client.force_login(self.pending_user)
         res = self.client.get(reverse('instructor_dashboard'))
-        self.assertEqual(res.status_code, 403)
-        self.assertContains(res, 'Access Denied', status_code=403)
-        self.assertContains(res, 'Pending Approval', status_code=403)
+        self.assertEqual(res.status_code, 200)
+        self.pending_profile.refresh_from_db()
+        self.assertEqual(self.pending_profile.status, 'PENDING')
 
     def test_rejected_instructor_denied_from_dashboard(self):
         self.client.force_login(self.rejected_user)
@@ -2237,10 +2237,10 @@ class InstructorAuthorizationAndStatusTests(TestCase):
         self.assertContains(res, 'Access Denied', status_code=403)
         self.assertContains(res, 'profile not found', status_code=403)
 
-    def test_pending_instructor_denied_from_create_quiz(self):
+    def test_pending_instructor_can_access_create_quiz(self):
         self.client.force_login(self.pending_user)
         res = self.client.get(reverse('create_quiz'))
-        self.assertEqual(res.status_code, 403)
+        self.assertEqual(res.status_code, 200)
 
     def test_rejected_instructor_denied_from_create_quiz(self):
         self.client.force_login(self.rejected_user)
@@ -2281,11 +2281,11 @@ class InstructorAuthorizationAndStatusTests(TestCase):
 class InstructorRegistrationUnitAndIntegrationTests(TestCase):
     """
     Phase 2A Tests: Public Instructor Registration & Administrator Guardrails.
-    - Public registration creates User + InstructorProfile with PENDING status.
-    - Assigns Instructor group membership.
+    - Public registration creates User + InstructorProfile with APPROVED status.
+    - Assigns Instructor group membership and grants immediate dashboard access.
     - Logs INSTRUCTOR_REGISTERED audit event.
     - Blocks public Administrator registration attempts.
-    - Preserves existing Student registration.
+    - Preserves existing Student registration with UA student email validation.
     """
     def setUp(self):
         self.client = Client()
@@ -2298,16 +2298,19 @@ class InstructorRegistrationUnitAndIntegrationTests(TestCase):
         self.assertNotContains(res, 'Academic Department / Faculty')
         self.assertNotContains(res, 'name="department"')
         self.assertNotContains(res, 'e.g.')
+        self.assertNotContains(res, 'Administrator Approval Required')
+        self.assertNotContains(res, 'Approval Requirement')
         self.assertContains(res, 'Full Name')
         self.assertContains(res, 'University Email')
         self.assertContains(res, 'Username')
         self.assertContains(res, 'Enter your full name')
-        self.assertContains(res, 'Enter your university email')
+        self.assertContains(res, 'Enter your @ua.edu.ph instructor email')
+        self.assertContains(res, 'Create Instructor Account')
 
     def test_public_instructor_registration_success(self):
         res = self.client.post(reverse('register_instructor'), {
             'full_name': 'Dr. Alan Turing',
-            'email': 'turing@cambridge.edu',
+            'email': 'turing@ua.edu.ph',
             'username': 'alan_turing',
             'password1': 'BletchleyPark1945!',
             'password2': 'BletchleyPark1945!',
@@ -2315,35 +2318,35 @@ class InstructorRegistrationUnitAndIntegrationTests(TestCase):
         self.assertRedirects(res, reverse('login'))
 
         user = User.objects.get(username='alan_turing')
-        self.assertEqual(user.email, 'turing@cambridge.edu')
+        self.assertEqual(user.email, 'turing@ua.edu.ph')
         self.assertFalse(user.is_staff)
         self.assertFalse(user.is_superuser)
         self.assertTrue(user.groups.filter(name='Instructor').exists())
         self.assertFalse(user.groups.filter(name='Administrator').exists())
 
         profile = user.instructor_profile
-        self.assertEqual(profile.status, 'PENDING')
+        self.assertEqual(profile.status, 'APPROVED')
         self.assertEqual(profile.full_name, 'Dr. Alan Turing')
         self.assertEqual(profile.department, '')
-        self.assertFalse(profile.is_authorized())
+        self.assertTrue(profile.is_authorized())
 
         log = AuditLog.objects.filter(actor=user, action='INSTRUCTOR_REGISTERED').first()
         self.assertIsNotNone(log)
-        self.assertEqual(log.status, 'PENDING')
+        self.assertEqual(log.status, 'APPROVED')
 
-    def test_newly_registered_instructor_denied_access_until_approved(self):
-        self.client.post(reverse('register_instructor'), {
+    def test_newly_registered_instructor_gains_immediate_dashboard_access(self):
+        res_reg = self.client.post(reverse('register_instructor'), {
             'full_name': 'Dr. Ada Lovelace',
-            'department': 'Mathematics',
-            'email': 'ada@oxford.edu',
+            'email': 'ada@ua.edu.ph',
             'username': 'ada_lovelace',
             'password1': 'AnalyticalEngine1843!',
             'password2': 'AnalyticalEngine1843!',
         })
+        self.assertRedirects(res_reg, reverse('login'))
         user = User.objects.get(username='ada_lovelace')
         self.client.force_login(user)
         res = self.client.get(reverse('instructor_dashboard'))
-        self.assertEqual(res.status_code, 403)
+        self.assertEqual(res.status_code, 200)
 
     def test_public_registration_blocks_administrator_attempts(self):
         res1 = self.client.get(reverse('register'), {'role': 'administrator'})
@@ -2359,7 +2362,7 @@ class InstructorRegistrationUnitAndIntegrationTests(TestCase):
         res = self.client.post(reverse('register'), {
             'full_name': 'Grace Hopper',
             'student_id': 'STU99001',
-            'email': 'hopper@navy.mil',
+            'email': 'hopper.student@ua.edu.ph',
             'section': section.id,
             'username': 'grace_hopper',
             'password1': 'CobolCompiler1959!',
@@ -2832,7 +2835,7 @@ class Phase2CRegistrationSecurityTests(TestCase):
 
         self.existing_student = User.objects.create_user(
             username='existing_stu',
-            email='existing_stu@uni.edu',
+            email='existing_stu.student@ua.edu.ph',
             password='V3ryStr0ng!Pass2026'
         )
         self.existing_student.groups.add(self.student_group)
@@ -2842,7 +2845,7 @@ class Phase2CRegistrationSecurityTests(TestCase):
         res = self.client.post(reverse('register'), {
             'full_name': 'Alice Student',
             'student_id': 'STU-2C-01',
-            'email': 'alice2c@uni.edu',
+            'email': 'alice2c.student@ua.edu.ph',
             'section': self.active_section.id,
             'username': 'alice_2c',
             'password1': 'V3ryStr0ng!Pass2026',
@@ -2885,21 +2888,22 @@ class Phase2CRegistrationSecurityTests(TestCase):
             self.assertEqual(res.status_code, 403)
             self.assertFalse(User.objects.filter(username=uname).exists())
 
-    def test_instructor_cannot_self_approve_via_registration_post(self):
+    def test_instructor_registration_ignores_manipulated_status_post_field(self):
         res = self.client.post(reverse('register_instructor'), {
-            'full_name': 'Self Approve Attempt',
-            'department': 'CS',
-            'email': 'selfapp@uni.edu',
+            'full_name': 'Status Field Ignored',
+            'email': 'selfapp@ua.edu.ph',
             'username': 'self_approve_inst',
             'password1': 'V3ryStr0ng!Pass2026',
             'password2': 'V3ryStr0ng!Pass2026',
-            'status': 'APPROVED',
+            'status': 'REJECTED',
         })
-        # Form succeeds only with PENDING profile; 'status' is not a form field so ignored
+        # Form succeeds with APPROVED non-staff profile; 'status' is not a form field so ignored
         self.assertRedirects(res, reverse('login'))
         user = User.objects.get(username='self_approve_inst')
-        self.assertEqual(user.instructor_profile.status, 'PENDING')
-        self.assertFalse(user.instructor_profile.is_authorized())
+        self.assertEqual(user.instructor_profile.status, 'APPROVED')
+        self.assertTrue(user.instructor_profile.is_authorized())
+        self.assertFalse(user.is_staff)
+        self.assertFalse(user.is_superuser)
 
     def test_authenticated_users_cannot_register_or_escalate_via_registration_routes(self):
         self.client.force_login(self.existing_student)
@@ -2938,20 +2942,20 @@ class Phase2CRegistrationSecurityTests(TestCase):
         res1 = self.client.post(reverse('register'), {
             'full_name': 'Dup Username',
             'student_id': 'STU-DUP1',
-            'email': 'unique_email@uni.edu',
+            'email': 'unique_email.student@ua.edu.ph',
             'section': self.active_section.id,
             'username': 'existing_stu',
             'password1': 'V3ryStr0ng!Pass2026',
             'password2': 'V3ryStr0ng!Pass2026',
         })
         self.assertEqual(res1.status_code, 200)
-        self.assertEqual(User.objects.filter(email='unique_email@uni.edu').count(), 0)
+        self.assertEqual(User.objects.filter(email='unique_email.student@ua.edu.ph').count(), 0)
 
         # Duplicate email (case-insensitive)
         res2 = self.client.post(reverse('register'), {
             'full_name': 'Dup Email',
             'student_id': 'STU-DUP2',
-            'email': 'EXISTING_STU@uni.edu',
+            'email': 'EXISTING_STU.student@ua.edu.ph',
             'section': self.active_section.id,
             'username': 'brand_new_stu',
             'password1': 'V3ryStr0ng!Pass2026',
@@ -3012,11 +3016,13 @@ class Phase2CRoleAuthAndRedirectTests(TestCase):
         self.assertEqual(c_inst.get(reverse('student_dashboard')).status_code, 403)
         self.assertEqual(c_inst.get(reverse('security_logs')).status_code, 403)
 
-        # Pending Instructor -> denied instructor features (403 with pending message)
+        # Pending Instructor -> authorized without DB mutation (200 on instructor_dashboard)
         c_pend = Client()
         res_p = c_pend.post(reverse('login'), {'username': 'inst_pend', 'password': self.password}, follow=True)
-        self.assertEqual(res_p.status_code, 403)
-        self.assertContains(res_p, 'Pending Approval', status_code=403)
+        self.assertEqual(res_p.status_code, 200)
+        self.assertRedirects(res_p, reverse('instructor_dashboard'))
+        self.pending_inst.instructor_profile.refresh_from_db()
+        self.assertEqual(self.pending_inst.instructor_profile.status, 'PENDING')
 
         # Rejected Instructor -> denied instructor features (403 with rejection reason)
         c_rej = Client()
@@ -4203,7 +4209,7 @@ class SectionAndSubjectManagementTests(TestCase):
         self.assertEqual(set(quiz.sections.all()), {self.section_3a, self.section_3b})
 
     def test_06_and_07_only_approved_instructors_can_be_assigned_to_subjects(self):
-        """6 & 7. Approved instructors can be assigned; pending and rejected instructors are blocked."""
+        """6 & 7. Authorized (APPROVED/legacy PENDING) instructors can be assigned; REJECTED instructors are blocked."""
         from django.core.exceptions import ValidationError
         from django.db import transaction
         from quiz.admin import SubjectAdminForm
@@ -4211,29 +4217,28 @@ class SectionAndSubjectManagementTests(TestCase):
         # 6. Approved instructor is assigned
         self.assertIn(self.inst_approved_profile, self.subject_ias.instructors.all())
 
-        # 7a. Direct M2M add of PENDING instructor raises ValidationError
-        with self.assertRaises(ValidationError):
-            with transaction.atomic():
-                self.subject_ias.instructors.add(self.inst_pending_profile)
-        self.assertFalse(self.subject_ias.instructors.filter(pk=self.inst_pending_profile.pk).exists())
+        # 6b. Existing legacy PENDING instructor is authorized and can be assigned
+        self.subject_ias.instructors.add(self.inst_pending_profile)
+        self.assertTrue(self.subject_ias.instructors.filter(pk=self.inst_pending_profile.pk).exists())
+        self.subject_ias.instructors.remove(self.inst_pending_profile)
 
-        # 7b. Direct M2M add of REJECTED instructor raises ValidationError
+        # 7a. Direct M2M add of REJECTED instructor raises ValidationError
         with self.assertRaises(ValidationError):
             with transaction.atomic():
                 self.subject_ias.instructors.add(self.inst_rejected_profile)
         self.assertFalse(self.subject_ias.instructors.filter(pk=self.inst_rejected_profile.pk).exists())
 
-        # 7c. Reverse M2M add from pending/rejected profile also raises ValidationError
+        # 7b. Reverse M2M add from REJECTED profile also raises ValidationError
         with self.assertRaises(ValidationError):
             with transaction.atomic():
-                self.inst_pending_profile.subjects.add(self.subject_ias)
+                self.inst_rejected_profile.subjects.add(self.subject_ias)
 
-        # 7d. SubjectAdminForm excludes non-approved instructors and rejects them
+        # 7c. SubjectAdminForm excludes REJECTED instructors and rejects them
         admin_form = SubjectAdminForm(data={
             'code': 'SEC401',
             'name': 'Network Defense',
             'description': 'Admin form test',
-            'instructors': [self.inst_pending_profile.pk],
+            'instructors': [self.inst_rejected_profile.pk],
             'is_active': True,
         })
         self.assertFalse(admin_form.is_valid())
@@ -5292,7 +5297,7 @@ class StudentRegistrationSectionDropdownTests(TestCase):
         data = {
             'full_name': 'Juan Dela Cruz',
             'student_id': '2025-00123',
-            'email': 'juan.delacruz@university.edu',
+            'email': 'juan.delacruz.student@ua.edu.ph',
             'section': self.section_a.id,
             'username': 'juan_delacruz',
             'password1': 'Str0ngPass!2026',
@@ -5362,7 +5367,7 @@ class StudentRegistrationSectionDropdownTests(TestCase):
                 self._valid_payload(
                     section=bad_section,
                     username=uname,
-                    email=f'{uname}@university.edu',
+                    email=f'{uname}.student@ua.edu.ph',
                     student_id=f'STU-{bad_section}',
                 ),
             )
@@ -5462,7 +5467,7 @@ class StudentRegistrationSectionDropdownTests(TestCase):
             reverse('register'),
             self._valid_payload(
                 username='second_student',
-                email='second@university.edu',
+                email='second.student@ua.edu.ph',
                 student_id='2025-00123',
                 section=self.section_b.id,
             ),
@@ -5692,11 +5697,17 @@ class InstructorMyStudentsDirectoryTests(TestCase):
         self.assertContains(res, 'Prof. Alice Cruz')
 
     def test_02_unapproved_instructors_cannot_access_my_students(self):
-        for user in (self.inst_pending_user, self.inst_rejected_user):
-            c = Client()
-            c.force_login(user)
-            res = c.get(reverse('instructor_my_students'))
-            self.assertEqual(res.status_code, 403)
+        # Legacy PENDING instructor gains access without DB mutation
+        c_pend = Client()
+        c_pend.force_login(self.inst_pending_user)
+        res_pend = c_pend.get(reverse('instructor_my_students'))
+        self.assertEqual(res_pend.status_code, 200)
+
+        # REJECTED instructor remains blocked with 403
+        c_rej = Client()
+        c_rej.force_login(self.inst_rejected_user)
+        res_rej = c_rej.get(reverse('instructor_my_students'))
+        self.assertEqual(res_rej.status_code, 403)
 
     def test_03_student_and_anonymous_cannot_access_my_students(self):
         c_anon = Client()
@@ -6009,8 +6020,13 @@ class InstructorMyStudentsDirectoryTests(TestCase):
         self.assertEqual(res_anon.status_code, 302)
         self.assertIn(reverse('login'), res_anon.url)
 
-        # Student, pending instructor, rejected instructor get 403
-        for user in (self.stu_a_user, self.inst_pending_user, self.inst_rejected_user):
+        # Legacy PENDING instructor gains access
+        c_pend = Client()
+        c_pend.force_login(self.inst_pending_user)
+        self.assertEqual(c_pend.get(reverse('export_instructor_students')).status_code, 200)
+
+        # Student and rejected instructor get 403
+        for user in (self.stu_a_user, self.inst_rejected_user):
             c = Client()
             c.force_login(user)
             res = c.get(reverse('export_instructor_students'))
@@ -6846,3 +6862,863 @@ class AdministratorSecurityLogsPrivacyAndTimezoneTests(TestCase):
         c_admin = Client()
         c_admin.force_login(self.admin_user)
         self.assertEqual(c_admin.get(reverse('security_logs')).status_code, 200)
+
+
+class UAEmailValidationAndImmediateInstructorAccessTests(TestCase):
+    """
+    Focused regression and security tests for:
+    1. Role-specific UA email domain validation (.student@ua.edu.ph vs @ua.edu.ph).
+    2. Immediate instructor access after registration without manual admin approval.
+    3. Existing PENDING instructor access without DB mutation, while REJECTED and
+       invalid statuses remain explicitly blocked.
+    4. Unrestricted quiz publishing safeguard for instructors without assigned subjects.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.student_group, _ = Group.objects.get_or_create(name='Student')
+        self.instructor_group, _ = Group.objects.get_or_create(name='Instructor')
+        self.admin_group, _ = Group.objects.get_or_create(name='Administrator')
+        self.section = Section.objects.create(
+            name='BSIT-3A',
+            academic_year='2025-2026',
+            is_active=True,
+        )
+        self.valid_questions_json = json.dumps([
+            {
+                'question_text': 'HTTPS encrypts HTTP traffic in transit.',
+                'question_type': 'TF',
+                'correct_answer': 'True',
+            }
+        ])
+
+    def _student_payload(self, email, username, student_id):
+        return {
+            'full_name': 'UA Student',
+            'student_id': student_id,
+            'email': email,
+            'section': self.section.id,
+            'username': username,
+            'password1': 'Str0ngUA!Pass2026',
+            'password2': 'Str0ngUA!Pass2026',
+        }
+
+    def _instructor_payload(self, email, username):
+        return {
+            'full_name': 'UA Instructor',
+            'email': email,
+            'username': username,
+            'password1': 'Str0ngUA!Pass2026',
+            'password2': 'Str0ngUA!Pass2026',
+        }
+
+    def test_student_registration_accepts_valid_ua_student_emails(self):
+        valid_cases = [
+            ('ssvillanueva.student@ua.edu.ph', 'stu_ua_1', 'UA-2026-001'),
+            ('juan.delacruz.student@ua.edu.ph', 'stu_ua_2', 'UA-2026-002'),
+            ('Maria.Santos.STUDENT@UA.EDU.PH', 'stu_ua_3', 'UA-2026-003'),
+        ]
+        for email, username, student_id in valid_cases:
+            res = self.client.post(
+                reverse('register'),
+                self._student_payload(email, username, student_id),
+            )
+            self.assertRedirects(res, reverse('login'))
+            user = User.objects.get(username=username)
+            self.assertTrue(user.groups.filter(name='Student').exists())
+            self.assertEqual(user.student_profile.section, self.section)
+
+    def test_student_registration_rejects_invalid_and_non_student_emails(self):
+        invalid_emails = [
+            'juan@ua.edu.ph',
+            'juan@gmail.com',
+            'juan.student@gmail.com',
+            '.student@ua.edu.ph',
+            'juan..student@ua.edu.ph',
+            'juan.student@fakeua.edu.ph',
+            'juan.student@ua.edu.ph.evil.com',
+            'not-an-email',
+        ]
+        for idx, bad_email in enumerate(invalid_emails):
+            username = f'bad_stu_{idx}'
+            student_id = f'BAD-STU-{idx}'
+            res = self.client.post(
+                reverse('register'),
+                self._student_payload(bad_email, username, student_id),
+            )
+            self.assertEqual(res.status_code, 200, f'Expected rejection for {bad_email}')
+            self.assertIn('email', res.context['form'].errors)
+            self.assertFalse(User.objects.filter(username=username).exists())
+            self.assertFalse(StudentProfile.objects.filter(student_id=student_id).exists())
+
+    def test_instructor_registration_accepts_valid_ua_instructor_emails(self):
+        valid_cases = [
+            ('juan@ua.edu.ph', 'inst_ua_1'),
+            ('maria.delacruz@ua.edu.ph', 'inst_ua_2'),
+            ('Prof.Reyes@UA.EDU.PH', 'inst_ua_3'),
+        ]
+        for email, username in valid_cases:
+            res = self.client.post(
+                reverse('register_instructor'),
+                self._instructor_payload(email, username),
+            )
+            self.assertRedirects(res, reverse('login'))
+            user = User.objects.get(username=username)
+            self.assertTrue(user.groups.filter(name='Instructor').exists())
+            self.assertFalse(user.is_staff)
+            self.assertFalse(user.is_superuser)
+            self.assertEqual(user.instructor_profile.status, 'APPROVED')
+            self.assertTrue(user.instructor_profile.is_authorized())
+
+    def test_instructor_registration_rejects_student_personal_and_invalid_emails(self):
+        invalid_emails = [
+            'juan.student@ua.edu.ph',
+            'JUAN.STUDENT@UA.EDU.PH',
+            'juan@gmail.com',
+            'juan@otherdomain.com',
+            'juan@fakeua.edu.ph',
+            'juan@ua.edu.ph.evil.com',
+            'not-an-email',
+        ]
+        for idx, bad_email in enumerate(invalid_emails):
+            username = f'bad_inst_{idx}'
+            res = self.client.post(
+                reverse('register_instructor'),
+                self._instructor_payload(bad_email, username),
+            )
+            self.assertEqual(res.status_code, 200, f'Expected rejection for {bad_email}')
+            self.assertIn('email', res.context['form'].errors)
+            self.assertFalse(User.objects.filter(username=username).exists())
+            self.assertFalse(InstructorProfile.objects.filter(user__username=username).exists())
+
+        # Specific message when a student email is submitted on the instructor form
+        res_student_email = self.client.post(
+            reverse('register_instructor'),
+            self._instructor_payload('ssvillanueva.student@ua.edu.ph', 'inst_using_stu_email'),
+        )
+        self.assertEqual(res_student_email.status_code, 200)
+        self.assertContains(
+            res_student_email,
+            'Student email addresses (.student@ua.edu.ph) cannot be used for instructor registration.',
+        )
+
+    def test_duplicate_email_checks_preserved_for_students_and_instructors(self):
+        # Register valid student and instructor
+        res_s = self.client.post(
+            reverse('register'),
+            self._student_payload('dupcheck.student@ua.edu.ph', 'stu_dup_1', 'DUP-001'),
+        )
+        self.assertRedirects(res_s, reverse('login'))
+
+        res_s_dup = self.client.post(
+            reverse('register'),
+            self._student_payload('DUPCHECK.STUDENT@UA.EDU.PH', 'stu_dup_2', 'DUP-002'),
+        )
+        self.assertEqual(res_s_dup.status_code, 200)
+        self.assertIn('email', res_s_dup.context['form'].errors)
+        self.assertFalse(User.objects.filter(username='stu_dup_2').exists())
+
+        res_i = self.client.post(
+            reverse('register_instructor'),
+            self._instructor_payload('dupinst@ua.edu.ph', 'inst_dup_1'),
+        )
+        self.assertRedirects(res_i, reverse('login'))
+
+        res_i_dup = self.client.post(
+            reverse('register_instructor'),
+            self._instructor_payload('DUPINST@UA.EDU.PH', 'inst_dup_2'),
+        )
+        self.assertEqual(res_i_dup.status_code, 200)
+        self.assertIn('email', res_i_dup.context['form'].errors)
+        self.assertFalse(User.objects.filter(username='inst_dup_2').exists())
+
+    def test_newly_registered_instructor_can_login_and_access_dashboard_immediately(self):
+        res_reg = self.client.post(
+            reverse('register_instructor'),
+            self._instructor_payload('faculty.member@ua.edu.ph', 'new_ua_instructor'),
+        )
+        self.assertRedirects(res_reg, reverse('login'))
+
+        # Login with username
+        c_user = Client()
+        res_login = c_user.post(
+            reverse('login'),
+            {'username': 'new_ua_instructor', 'password': 'Str0ngUA!Pass2026'},
+            follow=True,
+        )
+        self.assertRedirects(res_login, reverse('instructor_dashboard'))
+        self.assertEqual(res_login.status_code, 200)
+        self.assertEqual(c_user.get(reverse('create_quiz')).status_code, 200)
+        self.assertEqual(c_user.get(reverse('instructor_my_students')).status_code, 200)
+
+        # Login with UA email also works
+        c_email = Client()
+        res_email_login = c_email.post(
+            reverse('login'),
+            {'username': 'faculty.member@ua.edu.ph', 'password': 'Str0ngUA!Pass2026'},
+            follow=True,
+        )
+        self.assertRedirects(res_email_login, reverse('instructor_dashboard'))
+        self.assertEqual(res_email_login.status_code, 200)
+
+    def test_existing_pending_instructor_gains_access_without_db_modification(self):
+        pending_user = User.objects.create_user(
+            username='legacy_pending_inst',
+            email='legacy.pending@ua.edu.ph',
+            password='Str0ngUA!Pass2026',
+        )
+        pending_user.groups.add(self.instructor_group)
+        pending_profile = InstructorProfile.objects.create(
+            user=pending_user,
+            full_name='Legacy Pending Instructor',
+            status='PENDING',
+        )
+
+        c = Client()
+        res_login = c.post(
+            reverse('login'),
+            {'username': 'legacy_pending_inst', 'password': 'Str0ngUA!Pass2026'},
+            follow=True,
+        )
+        self.assertRedirects(res_login, reverse('instructor_dashboard'))
+        self.assertEqual(res_login.status_code, 200)
+        self.assertEqual(c.get(reverse('create_quiz')).status_code, 200)
+        self.assertEqual(c.get(reverse('instructor_my_students')).status_code, 200)
+
+        # Database status must remain untouched
+        pending_profile.refresh_from_db()
+        self.assertEqual(pending_profile.status, 'PENDING')
+        self.assertTrue(pending_profile.is_authorized())
+
+    def test_rejected_and_invalid_status_instructors_remain_blocked(self):
+        from unittest.mock import patch
+
+        rejected_user = User.objects.create_user(
+            username='revoked_inst',
+            email='revoked@ua.edu.ph',
+            password='Str0ngUA!Pass2026',
+        )
+        rejected_user.groups.add(self.instructor_group)
+        rejected_profile = InstructorProfile.objects.create(
+            user=rejected_user,
+            full_name='Revoked Instructor',
+            status='REJECTED',
+            rejection_reason='Access revoked by administrator',
+        )
+
+        self.assertFalse(rejected_profile.is_authorized())
+
+        c_rej = Client()
+        c_rej.force_login(rejected_user)
+        res_dash = c_rej.get(reverse('instructor_dashboard'))
+        self.assertEqual(res_dash.status_code, 403)
+        self.assertContains(res_dash, 'Access revoked by administrator', status_code=403)
+        self.assertEqual(c_rej.get(reverse('create_quiz')).status_code, 403)
+        self.assertEqual(c_rej.get(reverse('instructor_my_students')).status_code, 403)
+        self.assertEqual(c_rej.get(reverse('export_instructor_students')).status_code, 403)
+
+        # Explicit whitelist rejects unknown/invalid status values
+        invalid_profile = InstructorProfile(
+            user=rejected_user,
+            full_name='Invalid Status Instructor',
+            status='REVOKED',
+        )
+        self.assertFalse(invalid_profile.is_authorized())
+
+        approved_user = User.objects.create_user(
+            username='invalid_status_inst',
+            email='invalid.status@ua.edu.ph',
+            password='Str0ngUA!Pass2026',
+        )
+        approved_user.groups.add(self.instructor_group)
+        InstructorProfile.objects.create(
+            user=approved_user,
+            full_name='Temp Instructor',
+            status='APPROVED',
+        )
+
+        c_inv = Client()
+        c_inv.force_login(approved_user)
+        with patch.object(InstructorProfile, 'AUTHORIZED_STATUSES', ('APPROVED',)):
+            # Verify whitelist check drives authorization directly
+            self.assertFalse(invalid_profile.is_authorized())
+        with patch('quiz.models.InstructorProfile.is_authorized', return_value=False):
+            res_inv = c_inv.get(reverse('instructor_dashboard'))
+            self.assertEqual(res_inv.status_code, 403)
+
+    def test_rbac_isolation_preserved_after_immediate_instructor_access(self):
+        self.client.post(
+            reverse('register_instructor'),
+            self._instructor_payload('rbac.inst@ua.edu.ph', 'rbac_new_inst'),
+        )
+        self.client.post(
+            reverse('register'),
+            self._student_payload('rbac.stu.student@ua.edu.ph', 'rbac_new_stu', 'RBAC-001'),
+        )
+
+        inst_user = User.objects.get(username='rbac_new_inst')
+        stu_user = User.objects.get(username='rbac_new_stu')
+
+        c_inst = Client()
+        c_inst.force_login(inst_user)
+        self.assertEqual(c_inst.get(reverse('instructor_dashboard')).status_code, 200)
+        self.assertEqual(c_inst.get(reverse('student_dashboard')).status_code, 403)
+        self.assertEqual(c_inst.get(reverse('security_logs')).status_code, 403)
+
+        c_stu = Client()
+        c_stu.force_login(stu_user)
+        self.assertEqual(c_stu.get(reverse('student_dashboard')).status_code, 200)
+        self.assertEqual(c_stu.get(reverse('instructor_dashboard')).status_code, 403)
+        self.assertEqual(c_stu.get(reverse('security_logs')).status_code, 403)
+
+    def test_unrestricted_quiz_publishing_blocked_for_instructor_without_subjects(self):
+        # Register a new instructor with zero assigned subjects
+        res_reg = self.client.post(
+            reverse('register_instructor'),
+            self._instructor_payload('nosubj.inst@ua.edu.ph', 'nosubj_inst'),
+        )
+        self.assertRedirects(res_reg, reverse('login'))
+        inst_user = User.objects.get(username='nosubj_inst')
+
+        # Create a student in self.section to verify visibility and eligibility
+        stu_user = User.objects.create_user(
+            username='safeguard_stu',
+            email='safeguard.student@ua.edu.ph',
+            password='Str0ngUA!Pass2026',
+        )
+        stu_user.groups.add(self.student_group)
+        stu_profile = StudentProfile.objects.create(
+            user=stu_user,
+            full_name='Safeguard Student',
+            student_id='SAFE-001',
+            section=self.section,
+        )
+
+        deadline = timezone.now() + timedelta(days=3)
+        c_inst = Client()
+        c_inst.force_login(inst_user)
+
+        # 1. Instructor without assigned active subjects has NO arbitrary sections selectable
+        res_get_create = c_inst.get(reverse('create_quiz'))
+        self.assertEqual(res_get_create.status_code, 200)
+        self.assertEqual(res_get_create.context['form'].fields['subject'].queryset.count(), 0)
+        self.assertEqual(res_get_create.context['form'].fields['sections'].queryset.count(), 0)
+
+        # 2. Attempting to publish (is_active=True) an unrestricted quiz is blocked
+        res_active_unrestricted = c_inst.post(reverse('create_quiz'), {
+            'title': 'Blocked Unrestricted Quiz',
+            'description': 'Should not publish to all students.',
+            'time_limit_minutes': 20,
+            'deadline': deadline.strftime('%Y-%m-%dT%H:%M'),
+            'access_pin': 'BLK001',
+            'is_active': 'on',
+            'questions_data': self.valid_questions_json,
+        })
+        self.assertEqual(res_active_unrestricted.status_code, 200)
+        self.assertContains(
+            res_active_unrestricted,
+            'Published quizzes must be assigned to one of your active subjects.',
+        )
+        self.assertFalse(Quiz.objects.filter(title='Blocked Unrestricted Quiz').exists())
+
+        # 3. Attempting to publish targeting an arbitrary section without an assigned subject is blocked
+        res_active_spoof_section = c_inst.post(reverse('create_quiz'), {
+            'title': 'Blocked Arbitrary Section Quiz',
+            'description': 'Should not publish to arbitrary section.',
+            'time_limit_minutes': 20,
+            'deadline': deadline.strftime('%Y-%m-%dT%H:%M'),
+            'access_pin': 'BLK002',
+            'sections': [self.section.id],
+            'is_active': 'on',
+            'questions_data': self.valid_questions_json,
+        })
+        self.assertEqual(res_active_spoof_section.status_code, 200)
+        self.assertIn('sections', res_active_spoof_section.context['form'].errors)
+        self.assertFalse(Quiz.objects.filter(title='Blocked Arbitrary Section Quiz').exists())
+
+        # 4. Saving an unrestricted quiz as an inactive draft (is_active omitted) is allowed
+        res_draft = c_inst.post(reverse('create_quiz'), {
+            'title': 'Draft Unrestricted Quiz',
+            'description': 'Draft waiting for assigned subject.',
+            'time_limit_minutes': 20,
+            'deadline': deadline.strftime('%Y-%m-%dT%H:%M'),
+            'access_pin': 'DRF001',
+            'questions_data': self.valid_questions_json,
+        })
+        self.assertRedirects(res_draft, reverse('instructor_dashboard'))
+        draft_quiz = Quiz.objects.get(title='Draft Unrestricted Quiz')
+        self.assertFalse(draft_quiz.is_active)
+
+        # 5. Activating that unrestricted draft via toggle_quiz_status is blocked
+        res_toggle = c_inst.post(
+            reverse('toggle_quiz_status', kwargs={'quiz_id': draft_quiz.id}),
+            follow=True,
+        )
+        self.assertRedirects(res_toggle, reverse('instructor_dashboard'))
+        draft_quiz.refresh_from_db()
+        self.assertFalse(draft_quiz.is_active)
+        self.assertContains(
+            res_toggle,
+            'Cannot activate this quiz. An active subject assigned to your instructor account is required before publishing.',
+        )
+
+        # 6. Activating that draft via edit_quiz (with or without spoofed sections) is blocked
+        res_edit_active = c_inst.post(
+            reverse('edit_quiz', kwargs={'quiz_id': draft_quiz.id}),
+            {
+                'title': 'Draft Unrestricted Quiz',
+                'description': 'Still unrestricted.',
+                'time_limit_minutes': 20,
+                'deadline': deadline.strftime('%Y-%m-%dT%H:%M'),
+                'access_pin': 'DRF001',
+                'is_active': 'on',
+                'questions_data': self.valid_questions_json,
+            },
+        )
+        self.assertEqual(res_edit_active.status_code, 200)
+        self.assertContains(
+            res_edit_active,
+            'Published quizzes must be assigned to one of your active subjects.',
+        )
+        draft_quiz.refresh_from_db()
+        self.assertFalse(draft_quiz.is_active)
+
+        res_edit_spoof_sec = c_inst.post(
+            reverse('edit_quiz', kwargs={'quiz_id': draft_quiz.id}),
+            {
+                'title': 'Draft Spoofed Section Quiz',
+                'description': 'Trying to target arbitrary section.',
+                'time_limit_minutes': 20,
+                'deadline': deadline.strftime('%Y-%m-%dT%H:%M'),
+                'access_pin': 'DRF001',
+                'sections': [self.section.id],
+                'is_active': 'on',
+                'questions_data': self.valid_questions_json,
+            },
+        )
+        self.assertEqual(res_edit_spoof_sec.status_code, 200)
+        self.assertIn('sections', res_edit_spoof_sec.context['form'].errors)
+        draft_quiz.refresh_from_db()
+        self.assertFalse(draft_quiz.is_active)
+
+        # 7. Once an active subject is assigned, publishing with that subject (with or without sections) succeeds
+        subject = Subject.objects.create(code='SEC101', name='Intro to InfoSec', is_active=True)
+        subject.instructors.add(inst_user.instructor_profile)
+
+        res_subject_quiz = c_inst.post(reverse('create_quiz'), {
+            'title': 'Subject-Scoped Published Quiz',
+            'description': 'Restricted to SEC101 + BSIT-3A.',
+            'time_limit_minutes': 20,
+            'deadline': deadline.strftime('%Y-%m-%dT%H:%M'),
+            'access_pin': 'SUB001',
+            'subject': subject.id,
+            'sections': [self.section.id],
+            'is_active': 'on',
+            'questions_data': self.valid_questions_json,
+        })
+        self.assertRedirects(res_subject_quiz, reverse('instructor_dashboard'))
+        subj_quiz = Quiz.objects.get(title='Subject-Scoped Published Quiz')
+        self.assertTrue(subj_quiz.is_active)
+        self.assertEqual(subj_quiz.subject, subject)
+        self.assertEqual(list(subj_quiz.sections.all()), [self.section])
+
+        # Student in self.section NOT enrolled in SEC101 cannot see the quiz
+        c_stu = Client()
+        c_stu.force_login(stu_user)
+        self.assertNotContains(c_stu.get(reverse('student_dashboard')), 'Subject-Scoped Published Quiz')
+
+        # Once enrolled in SEC101, student in self.section can see the quiz
+        stu_profile.enrolled_subjects.add(subject)
+        self.assertContains(c_stu.get(reverse('student_dashboard')), 'Subject-Scoped Published Quiz')
+
+    def test_section_only_publishing_and_inactive_or_unassigned_subjects_blocked(self):
+        from quiz.forms import QuizForm
+
+        inst_user = User.objects.create_user(
+            username='scoped_inst',
+            email='scoped.inst@ua.edu.ph',
+            password='Str0ngUA!Pass2026',
+        )
+        inst_user.groups.add(self.instructor_group)
+        inst_profile = InstructorProfile.objects.create(
+            user=inst_user,
+            full_name='Scoped Instructor',
+            status='APPROVED',
+        )
+
+        other_inst_user = User.objects.create_user(
+            username='other_scoped_inst',
+            email='other.scoped@ua.edu.ph',
+            password='Str0ngUA!Pass2026',
+        )
+        other_inst_user.groups.add(self.instructor_group)
+        other_inst_profile = InstructorProfile.objects.create(
+            user=other_inst_user,
+            full_name='Other Instructor',
+            status='APPROVED',
+        )
+
+        assigned_subject = Subject.objects.create(code='NET201', name='Network Security', is_active=True)
+        assigned_subject.instructors.add(inst_profile)
+
+        inactive_assigned_subject = Subject.objects.create(code='OLD101', name='Archived Course', is_active=False)
+        inactive_assigned_subject.instructors.add(inst_profile)
+
+        unassigned_subject = Subject.objects.create(code='DB301', name='Database Security', is_active=True)
+        unassigned_subject.instructors.add(other_inst_profile)
+
+        deadline = timezone.now() + timedelta(days=3)
+        c_inst = Client()
+        c_inst.force_login(inst_user)
+
+        # 1. Even with an assigned subject, publishing a section-only quiz (subject=None) is blocked
+        res_sec_only = c_inst.post(reverse('create_quiz'), {
+            'title': 'Section-Only Bypass Attempt',
+            'description': 'Missing subject despite selecting a section.',
+            'time_limit_minutes': 20,
+            'deadline': deadline.strftime('%Y-%m-%dT%H:%M'),
+            'access_pin': 'SEC901',
+            'sections': [self.section.id],
+            'is_active': 'on',
+            'questions_data': self.valid_questions_json,
+        })
+        self.assertEqual(res_sec_only.status_code, 200)
+        self.assertContains(
+            res_sec_only,
+            'Published quizzes must be assigned to one of your active subjects.',
+        )
+        self.assertFalse(Quiz.objects.filter(title='Section-Only Bypass Attempt').exists())
+
+        # 2. Inactive section-only quiz (subject=None, sections=[section]) cannot be activated via toggle_quiz_status
+        inactive_sec_only_quiz = Quiz.objects.create(
+            title='Inactive Section-Only Quiz',
+            deadline=deadline,
+            access_pin='SEC902',
+            created_by=inst_user,
+            subject=None,
+            is_active=False,
+        )
+        inactive_sec_only_quiz.sections.add(self.section)
+        res_toggle_sec = c_inst.post(
+            reverse('toggle_quiz_status', kwargs={'quiz_id': inactive_sec_only_quiz.id}),
+            follow=True,
+        )
+        self.assertRedirects(res_toggle_sec, reverse('instructor_dashboard'))
+        inactive_sec_only_quiz.refresh_from_db()
+        self.assertFalse(inactive_sec_only_quiz.is_active)
+
+        # 3. Publishing with an inactive assigned subject or an unassigned active subject is blocked
+        res_inactive_subj = c_inst.post(reverse('create_quiz'), {
+            'title': 'Inactive Subject Quiz',
+            'time_limit_minutes': 20,
+            'deadline': deadline.strftime('%Y-%m-%dT%H:%M'),
+            'access_pin': 'INA901',
+            'subject': inactive_assigned_subject.id,
+            'is_active': 'on',
+            'questions_data': self.valid_questions_json,
+        })
+        self.assertEqual(res_inactive_subj.status_code, 403)
+        self.assertFalse(Quiz.objects.filter(title='Inactive Subject Quiz').exists())
+
+        res_unassigned_subj = c_inst.post(reverse('create_quiz'), {
+            'title': 'Unassigned Subject Quiz',
+            'time_limit_minutes': 20,
+            'deadline': deadline.strftime('%Y-%m-%dT%H:%M'),
+            'access_pin': 'UNA901',
+            'subject': unassigned_subject.id,
+            'is_active': 'on',
+            'questions_data': self.valid_questions_json,
+        })
+        self.assertEqual(res_unassigned_subj.status_code, 403)
+        self.assertFalse(Quiz.objects.filter(title='Unassigned Subject Quiz').exists())
+
+        # Direct QuizForm validation also blocks inactive and unassigned subjects
+        for bad_subj in (inactive_assigned_subject, unassigned_subject):
+            form = QuizForm(
+                data={
+                    'title': 'Direct Form Check',
+                    'time_limit_minutes': 15,
+                    'deadline': deadline.strftime('%Y-%m-%dT%H:%M'),
+                    'access_pin': 'FRM901',
+                    'passing_percentage': 50.0,
+                    'subject': bad_subj.id,
+                    'is_active': True,
+                },
+                instructor=inst_user,
+            )
+            self.assertFalse(form.is_valid())
+            self.assertIn('subject', form.errors)
+
+        # 4. toggle_quiz_status blocks activating a quiz whose subject became inactive
+        deactivated_subj_quiz = Quiz.objects.create(
+            title='Quiz With Deactivated Subject',
+            deadline=deadline,
+            access_pin='DEC901',
+            created_by=inst_user,
+            subject=assigned_subject,
+            is_active=False,
+        )
+        assigned_subject.is_active = False
+        assigned_subject.save(update_fields=['is_active'])
+
+        res_toggle_inactive_subj = c_inst.post(
+            reverse('toggle_quiz_status', kwargs={'quiz_id': deactivated_subj_quiz.id})
+        )
+        self.assertEqual(res_toggle_inactive_subj.status_code, 403)
+        deactivated_subj_quiz.refresh_from_db()
+        self.assertFalse(deactivated_subj_quiz.is_active)
+
+        # Re-activate subject, then remove instructor assignment -> toggle_quiz_status still blocks activation
+        assigned_subject.is_active = True
+        assigned_subject.save(update_fields=['is_active'])
+        assigned_subject.instructors.remove(inst_profile)
+
+        res_toggle_unassigned_subj = c_inst.post(
+            reverse('toggle_quiz_status', kwargs={'quiz_id': deactivated_subj_quiz.id})
+        )
+        self.assertEqual(res_toggle_unassigned_subj.status_code, 403)
+        deactivated_subj_quiz.refresh_from_db()
+        self.assertFalse(deactivated_subj_quiz.is_active)
+
+        # Re-assign active subject -> toggle_quiz_status succeeds cleanly
+        assigned_subject.instructors.add(inst_profile)
+        res_toggle_ok = c_inst.post(
+            reverse('toggle_quiz_status', kwargs={'quiz_id': deactivated_subj_quiz.id}),
+            follow=True,
+        )
+        self.assertRedirects(res_toggle_ok, reverse('instructor_dashboard'))
+        deactivated_subj_quiz.refresh_from_db()
+        self.assertTrue(deactivated_subj_quiz.is_active)
+
+    def test_legacy_subjectless_quizzes_editable_only_when_scope_unchanged_and_cannot_reactivate(self):
+        section_b = Section.objects.create(
+            name='BSIT-3B',
+            academic_year='2025-2026',
+            is_active=True,
+        )
+
+        inst_user = User.objects.create_user(
+            username='legacy_owner',
+            email='legacy.owner@ua.edu.ph',
+            password='Str0ngUA!Pass2026',
+        )
+        inst_user.groups.add(self.instructor_group)
+        inst_profile = InstructorProfile.objects.create(
+            user=inst_user,
+            full_name='Legacy Quiz Owner',
+            status='APPROVED',
+        )
+
+        stu_user = User.objects.create_user(
+            username='legacy_view_stu',
+            email='legacy.view.student@ua.edu.ph',
+            password='Str0ngUA!Pass2026',
+        )
+        stu_user.groups.add(self.student_group)
+        StudentProfile.objects.create(
+            user=stu_user,
+            full_name='Legacy View Student',
+            student_id='LEG-STU-01',
+            section=self.section,
+        )
+
+        deadline = timezone.now() + timedelta(days=3)
+
+        # A. Legacy active unrestricted quiz (subject=None, sections=[])
+        legacy_unrestricted = Quiz.objects.create(
+            title='Legacy Unrestricted Active Quiz',
+            deadline=deadline,
+            access_pin='LEG101',
+            created_by=inst_user,
+            subject=None,
+            is_active=True,
+        )
+        Question.objects.create(
+            quiz=legacy_unrestricted,
+            question_text='Legacy Q1',
+            question_type='TF',
+            option_a='True',
+            option_b='False',
+            correct_answer='True',
+        )
+
+        # B. Legacy active section-only quiz (subject=None, sections=[self.section])
+        legacy_section_only = Quiz.objects.create(
+            title='Legacy Section-Only Active Quiz',
+            deadline=deadline,
+            access_pin='LEG102',
+            created_by=inst_user,
+            subject=None,
+            is_active=True,
+        )
+        legacy_section_only.sections.add(self.section)
+        Question.objects.create(
+            quiz=legacy_section_only,
+            question_text='Legacy Sec Q1',
+            question_type='TF',
+            option_a='True',
+            option_b='False',
+            correct_answer='True',
+        )
+
+        # Both legacy quizzes remain visible to eligible student
+        c_stu = Client()
+        c_stu.force_login(stu_user)
+        stu_dash = c_stu.get(reverse('student_dashboard'))
+        self.assertContains(stu_dash, 'Legacy Unrestricted Active Quiz')
+        self.assertContains(stu_dash, 'Legacy Section-Only Active Quiz')
+
+        c_inst = Client()
+        c_inst.force_login(inst_user)
+
+        # 1. Editing legacy unrestricted quiz with unchanged scope (subject=None, sections=[]) succeeds
+        res_edit_unrestricted = c_inst.post(
+            reverse('edit_quiz', kwargs={'quiz_id': legacy_unrestricted.id}),
+            {
+                'title': 'Legacy Unrestricted Active Quiz Updated',
+                'description': 'Edited safely.',
+                'time_limit_minutes': 25,
+                'deadline': deadline.strftime('%Y-%m-%dT%H:%M'),
+                'access_pin': 'LEG101',
+                'is_active': 'on',
+                'questions_data': self.valid_questions_json,
+            },
+        )
+        self.assertRedirects(res_edit_unrestricted, reverse('instructor_dashboard'))
+        legacy_unrestricted.refresh_from_db()
+        self.assertTrue(legacy_unrestricted.is_active)
+        self.assertEqual(legacy_unrestricted.title, 'Legacy Unrestricted Active Quiz Updated')
+
+        # 2. Editing legacy section-only quiz (even with 0 assigned subjects) exposes ONLY its existing section
+        res_get_legacy_sec = c_inst.get(reverse('edit_quiz', kwargs={'quiz_id': legacy_section_only.id}))
+        self.assertEqual(
+            list(res_get_legacy_sec.context['form'].fields['sections'].queryset),
+            [self.section],
+        )
+
+        # Unchanged scope edit on legacy section-only quiz succeeds
+        res_edit_sec_ok = c_inst.post(
+            reverse('edit_quiz', kwargs={'quiz_id': legacy_section_only.id}),
+            {
+                'title': 'Legacy Section-Only Active Quiz Updated',
+                'description': 'Scope preserved.',
+                'time_limit_minutes': 25,
+                'deadline': deadline.strftime('%Y-%m-%dT%H:%M'),
+                'access_pin': 'LEG102',
+                'sections': [self.section.id],
+                'is_active': 'on',
+                'questions_data': self.valid_questions_json,
+            },
+        )
+        self.assertRedirects(res_edit_sec_ok, reverse('instructor_dashboard'))
+        legacy_section_only.refresh_from_db()
+        self.assertTrue(legacy_section_only.is_active)
+        self.assertEqual(list(legacy_section_only.sections.all()), [self.section])
+
+        # Attempting to remove section from legacy section-only quiz (expanding to all students) is BLOCKED
+        res_remove_sec = c_inst.post(
+            reverse('edit_quiz', kwargs={'quiz_id': legacy_section_only.id}),
+            {
+                'title': 'Legacy Section-Only Scope Widened',
+                'time_limit_minutes': 25,
+                'deadline': deadline.strftime('%Y-%m-%dT%H:%M'),
+                'access_pin': 'LEG102',
+                'is_active': 'on',
+                'questions_data': self.valid_questions_json,
+            },
+        )
+        self.assertEqual(res_remove_sec.status_code, 200)
+        self.assertContains(
+            res_remove_sec,
+            'Published quizzes must be assigned to one of your active subjects.',
+        )
+        legacy_section_only.refresh_from_db()
+        self.assertEqual(list(legacy_section_only.sections.all()), [self.section])
+
+        # Even if instructor later receives an assigned subject, expanding a legacy subject-less quiz
+        # to target another section while keeping subject=None is BLOCKED
+        assigned_subj = Subject.objects.create(code='IAS999', name='Security Lab', is_active=True)
+        assigned_subj.instructors.add(inst_profile)
+
+        res_expand_sec = c_inst.post(
+            reverse('edit_quiz', kwargs={'quiz_id': legacy_section_only.id}),
+            {
+                'title': 'Legacy Section-Only Expanded',
+                'time_limit_minutes': 25,
+                'deadline': deadline.strftime('%Y-%m-%dT%H:%M'),
+                'access_pin': 'LEG102',
+                'sections': [self.section.id, section_b.id],
+                'is_active': 'on',
+                'questions_data': self.valid_questions_json,
+            },
+        )
+        self.assertEqual(res_expand_sec.status_code, 200)
+        self.assertContains(
+            res_expand_sec,
+            'Published quizzes must be assigned to one of your active subjects.',
+        )
+        legacy_section_only.refresh_from_db()
+        self.assertEqual(list(legacy_section_only.sections.all()), [self.section])
+
+        # Attempting to attach a section to legacy unrestricted quiz while keeping subject=None is BLOCKED
+        res_attach_sec = c_inst.post(
+            reverse('edit_quiz', kwargs={'quiz_id': legacy_unrestricted.id}),
+            {
+                'title': 'Legacy Unrestricted Changed Scope',
+                'time_limit_minutes': 25,
+                'deadline': deadline.strftime('%Y-%m-%dT%H:%M'),
+                'access_pin': 'LEG101',
+                'sections': [section_b.id],
+                'is_active': 'on',
+                'questions_data': self.valid_questions_json,
+            },
+        )
+        self.assertEqual(res_attach_sec.status_code, 200)
+        self.assertContains(
+            res_attach_sec,
+            'Published quizzes must be assigned to one of your active subjects.',
+        )
+        legacy_unrestricted.refresh_from_db()
+        self.assertEqual(list(legacy_unrestricted.sections.all()), [])
+
+        # 3. Deactivating legacy unrestricted quiz succeeds, and reactivating it afterward is BLOCKED
+        res_deactivate = c_inst.post(
+            reverse('toggle_quiz_status', kwargs={'quiz_id': legacy_unrestricted.id}),
+            follow=True,
+        )
+        self.assertRedirects(res_deactivate, reverse('instructor_dashboard'))
+        legacy_unrestricted.refresh_from_db()
+        self.assertFalse(legacy_unrestricted.is_active)
+
+        # Reactivating via toggle_quiz_status is blocked
+        res_reactivate_toggle = c_inst.post(
+            reverse('toggle_quiz_status', kwargs={'quiz_id': legacy_unrestricted.id}),
+            follow=True,
+        )
+        self.assertRedirects(res_reactivate_toggle, reverse('instructor_dashboard'))
+        legacy_unrestricted.refresh_from_db()
+        self.assertFalse(legacy_unrestricted.is_active)
+        self.assertContains(
+            res_reactivate_toggle,
+            'Cannot activate this quiz. An active subject assigned to your instructor account is required before publishing.',
+        )
+
+        # Reactivating via edit_quiz with subject=None is also blocked
+        res_reactivate_edit = c_inst.post(
+            reverse('edit_quiz', kwargs={'quiz_id': legacy_unrestricted.id}),
+            {
+                'title': 'Legacy Reactivation Bypass Attempt',
+                'time_limit_minutes': 25,
+                'deadline': deadline.strftime('%Y-%m-%dT%H:%M'),
+                'access_pin': 'LEG101',
+                'is_active': 'on',
+                'questions_data': self.valid_questions_json,
+            },
+        )
+        self.assertEqual(res_reactivate_edit.status_code, 200)
+        self.assertContains(
+            res_reactivate_edit,
+            'Published quizzes must be assigned to one of your active subjects.',
+        )
+        legacy_unrestricted.refresh_from_db()
+        self.assertFalse(legacy_unrestricted.is_active)
