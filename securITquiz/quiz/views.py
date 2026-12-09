@@ -1,3 +1,5 @@
+import base64
+import binascii
 import csv
 import ipaddress
 import json
@@ -17,7 +19,9 @@ from django.http import HttpResponse, HttpResponseNotAllowed, JsonResponse
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
+from django.utils.dateparse import parse_datetime
 from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.csrf import csrf_exempt
 from django.contrib.auth.decorators import login_required
 
 from .models import (
@@ -3116,3 +3120,422 @@ def edit_quiz(request, quiz_id):
         'assigned_subjects': assigned_subjects,
         'existing_questions_json': json.dumps(existing_questions)
     })
+
+
+# ==============================================================================
+# JSON API Endpoints (C-PEITEL2B)
+# ==============================================================================
+
+def _authenticate_api_request(request):
+    """
+    Authenticates an API request using either:
+    1. An active Django session (`request.user.is_authenticated`), or
+    2. HTTP Basic Auth (`Authorization: Basic <base64(username:password)>`).
+    Returns the authenticated active User instance, or None if unauthenticated.
+    """
+    if request.user and request.user.is_authenticated and request.user.is_active:
+        return request.user
+
+    auth_header = request.META.get('HTTP_AUTHORIZATION', '').strip()
+    if not auth_header:
+        return None
+
+    parts = auth_header.split(None, 1)
+    if len(parts) != 2 or parts[0].lower() != 'basic':
+        return None
+
+    try:
+        raw_credentials = base64.b64decode(parts[1].strip())
+        try:
+            decoded = raw_credentials.decode('utf-8')
+        except UnicodeDecodeError:
+            decoded = raw_credentials.decode('latin-1')
+    except (binascii.Error, ValueError):
+        return None
+
+    if ':' not in decoded:
+        return None
+
+    username, password = decoded.split(':', 1)
+    if not username or not password:
+        return None
+
+    user = authenticate(request, username=username, password=password)
+    if user is not None and user.is_active:
+        return user
+    return None
+
+
+def _is_api_quiz_manager(user):
+    """
+    Determines whether `user` is permitted to create quizzes via the JSON API.
+    Returns (is_allowed: bool, is_admin: bool, denial_reason: str | None).
+    """
+    user_roles = set(user.groups.values_list('name', flat=True))
+    if user.is_superuser or 'Administrator' in user_roles:
+        return True, True, None
+
+    if 'Instructor' in user_roles:
+        profile = getattr(user, 'instructor_profile', None)
+        if profile is not None and profile.is_authorized():
+            return True, False, None
+        return False, False, 'Your instructor account is not authorized to manage quizzes.'
+
+    return False, False, 'Forbidden. Only authorized instructors or administrators can create quizzes.'
+
+
+def _serialize_quiz_for_api(quiz, include_manager_fields=False):
+    """
+    Serializes a Quiz model instance into the JSON structure returned by /api/quizzes/.
+    Sensitive instructor fields (such as access_pin) are strictly excluded for students.
+    """
+    question_count = getattr(quiz, 'question_count', None)
+    if question_count is None:
+        question_count = quiz.questions.count()
+
+    subject_label = f"{quiz.subject.code} - {quiz.subject.name}" if quiz.subject else None
+    deadline_local = timezone.localtime(quiz.deadline) if quiz.deadline else None
+
+    payload = {
+        'id': quiz.id,
+        'title': quiz.title,
+        'description': quiz.description,
+        'subject': subject_label,
+        'subject_id': quiz.subject_id,
+        'time_limit': quiz.time_limit_minutes,
+        'passing_percentage': quiz.passing_percentage,
+        'is_active': quiz.is_active,
+        'question_count': question_count,
+        'deadline': quiz.deadline.isoformat() if quiz.deadline else None,
+        'deadline_display': deadline_local.strftime('%b %d, %Y %I:%M %p') if deadline_local else '',
+    }
+
+    if include_manager_fields:
+        payload.update({
+            'access_pin': quiz.access_pin,
+            'results_released': quiz.results_released,
+            'sections': [sec.name for sec in quiz.sections.all()],
+            'edit_url': reverse('edit_quiz', kwargs={'quiz_id': quiz.id}),
+            'results_url': reverse('instructor_quiz_results', kwargs={'quiz_id': quiz.id}),
+            'toggle_status_url': reverse('toggle_quiz_status', kwargs={'quiz_id': quiz.id}),
+            'toggle_results_url': reverse('toggle_quiz_results', kwargs={'quiz_id': quiz.id}),
+        })
+
+    return payload
+
+
+@csrf_exempt
+def api_quizzes(request):
+    """
+    JSON API endpoint for listing/searching quizzes (GET) and creating quizzes (POST).
+    Supports both Django session authentication and HTTP Basic Authentication.
+    """
+    user = _authenticate_api_request(request)
+    if user is None:
+        response = JsonResponse(
+            {'error': 'Authentication credentials were not provided or are invalid.'},
+            status=401,
+        )
+        response['WWW-Authenticate'] = 'Basic realm="securITquiz API"'
+        return response
+
+    if request.method == 'GET':
+        user_roles = set(user.groups.values_list('name', flat=True))
+        is_admin = user.is_superuser or 'Administrator' in user_roles
+        is_instructor = 'Instructor' in user_roles
+        is_student = 'Student' in user_roles
+
+        if is_admin:
+            qs = Quiz.objects.all()
+            include_manager_fields = True
+        elif is_instructor:
+            profile = getattr(user, 'instructor_profile', None)
+            if profile is None or not profile.is_authorized():
+                return JsonResponse(
+                    {'error': 'Forbidden. Your instructor account is not authorized.'},
+                    status=403,
+                )
+            assigned_subjects = _get_instructor_assigned_subjects(user)
+            qs = Quiz.objects.filter(created_by=user).filter(
+                models.Q(subject__isnull=True) | models.Q(subject__in=assigned_subjects)
+            )
+            include_manager_fields = True
+        elif is_student:
+            qs = Quiz.objects.filter(is_active=True)
+            include_manager_fields = False
+        else:
+            return JsonResponse(
+                {'error': 'Forbidden. Account role is not permitted to access quizzes.'},
+                status=403,
+            )
+
+        qs = (
+            qs.select_related('subject')
+            .prefetch_related('sections')
+            .annotate(question_count=models.Count('questions', distinct=True))
+            .order_by('-created_at')
+        )
+
+        q = request.GET.get('q', '').strip()
+        if q:
+            qs = qs.filter(
+                models.Q(title__icontains=q)
+                | models.Q(description__icontains=q)
+                | models.Q(subject__code__icontains=q)
+                | models.Q(subject__name__icontains=q)
+            )
+
+        if is_student and not is_admin and not is_instructor:
+            quizzes = [quiz for quiz in qs if quiz.is_student_eligible(user)]
+        else:
+            quizzes = list(qs)
+
+        serialized = [
+            _serialize_quiz_for_api(quiz, include_manager_fields=include_manager_fields)
+            for quiz in quizzes
+        ]
+        return JsonResponse(serialized, safe=False, status=200)
+
+    if request.method == 'POST':
+        is_allowed, is_admin, denial_reason = _is_api_quiz_manager(user)
+        if not is_allowed:
+            AuditLog.objects.create(
+                actor=user,
+                actor_username=user.username,
+                action='UNAUTHORIZED_ACCESS_ATTEMPT',
+                ip_address=get_client_ip(request),
+                status='DENIED',
+                details=f"User '{user.username}' attempted unauthorized POST to /api/quizzes/.",
+            )
+            return JsonResponse({'error': denial_reason}, status=403)
+
+        try:
+            raw_body = request.body.decode('utf-8') if request.body else ''
+            data = json.loads(raw_body) if raw_body.strip() else None
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return JsonResponse({'error': 'Invalid JSON payload.'}, status=400)
+
+        if not isinstance(data, dict):
+            return JsonResponse({'error': 'Request body must be a JSON object.'}, status=400)
+
+        errors = {}
+
+        # Title (required)
+        raw_title = data.get('title')
+        if not isinstance(raw_title, str) or not raw_title.strip():
+            errors['title'] = 'Title is required and must be a non-empty string.'
+            title = ''
+        else:
+            title = raw_title.strip()
+            if len(title) > 200:
+                errors['title'] = 'Title cannot exceed 200 characters.'
+
+        # Description (optional)
+        raw_description = data.get('description', '')
+        if raw_description is None:
+            description = ''
+        elif isinstance(raw_description, str):
+            description = raw_description.strip()
+        else:
+            errors['description'] = 'Description must be a string.'
+            description = ''
+
+        # Time limit (optional, default 15)
+        raw_time_limit = data.get('time_limit', data.get('time_limit_minutes', 15))
+        if isinstance(raw_time_limit, bool):
+            errors['time_limit'] = 'Time limit must be a positive integer.'
+            time_limit_minutes = 15
+        else:
+            try:
+                time_limit_minutes = int(raw_time_limit)
+                if time_limit_minutes < 1:
+                    errors['time_limit'] = 'Time limit must be at least 1 minute.'
+            except (TypeError, ValueError):
+                errors['time_limit'] = 'Time limit must be a positive integer.'
+                time_limit_minutes = 15
+
+        # Passing percentage (optional, default 50.0)
+        raw_passing = data.get('passing_percentage', 50.0)
+        if isinstance(raw_passing, bool):
+            errors['passing_percentage'] = 'Passing percentage must be a number between 0 and 100.'
+            passing_percentage = 50.0
+        else:
+            try:
+                passing_percentage = float(raw_passing)
+                if passing_percentage < 0.0 or passing_percentage > 100.0:
+                    errors['passing_percentage'] = 'Passing percentage must be between 0 and 100.'
+            except (TypeError, ValueError):
+                errors['passing_percentage'] = 'Passing percentage must be a number between 0 and 100.'
+                passing_percentage = 50.0
+
+        # Active status (optional, default True)
+        raw_is_active = data.get('is_active', True)
+        if not isinstance(raw_is_active, bool):
+            errors['is_active'] = 'is_active must be a boolean (true or false).'
+            is_active = True
+        else:
+            is_active = raw_is_active
+
+        # Access PIN (optional; auto-generated if omitted)
+        raw_pin = data.get('access_pin')
+        if raw_pin is None or (isinstance(raw_pin, str) and not raw_pin.strip()):
+            access_pin = generate_secure_pin()
+        elif isinstance(raw_pin, str):
+            access_pin = raw_pin.strip().upper()
+            if len(access_pin) != 6 or not access_pin.isalnum():
+                errors['access_pin'] = 'Access PIN must be exactly 6 alphanumeric characters.'
+            elif Quiz.objects.filter(access_pin=access_pin).exists():
+                errors['access_pin'] = f"The access PIN '{access_pin}' is already in use by another quiz."
+        else:
+            errors['access_pin'] = 'Access PIN must be a 6-character alphanumeric string.'
+            access_pin = ''
+
+        # Deadline (optional; defaults to 7 days from now)
+        raw_deadline = data.get('deadline')
+        if raw_deadline is None or (isinstance(raw_deadline, str) and not raw_deadline.strip()):
+            deadline = timezone.now() + datetime.timedelta(days=7)
+        elif isinstance(raw_deadline, str):
+            parsed_deadline = parse_datetime(raw_deadline.strip())
+            if parsed_deadline is None:
+                errors['deadline'] = 'Deadline must be a valid ISO-8601 datetime string (e.g. 2026-12-31T23:59:00Z).'
+                deadline = None
+            else:
+                if timezone.is_naive(parsed_deadline):
+                    parsed_deadline = timezone.make_aware(parsed_deadline, timezone.get_current_timezone())
+                if parsed_deadline <= timezone.now():
+                    errors['deadline'] = 'The deadline must be set to a future date and time.'
+                deadline = parsed_deadline
+        else:
+            errors['deadline'] = 'Deadline must be an ISO-8601 datetime string.'
+            deadline = None
+
+        # Subject resolution and authorization
+        subject_obj = None
+        raw_subject = data.get('subject_id', data.get('subject'))
+        if raw_subject is not None and raw_subject != '':
+            if isinstance(raw_subject, bool):
+                errors['subject'] = 'Invalid subject identifier.'
+            elif isinstance(raw_subject, int) or (isinstance(raw_subject, str) and raw_subject.strip().isdigit()):
+                subject_obj = Subject.objects.filter(pk=int(raw_subject), is_active=True).first()
+                if subject_obj is None:
+                    errors['subject'] = f"Active subject with ID '{raw_subject}' was not found."
+            elif isinstance(raw_subject, str):
+                subj_key = raw_subject.strip()
+                subject_obj = (
+                    Subject.objects.filter(code__iexact=subj_key, is_active=True).first()
+                    or Subject.objects.filter(name__iexact=subj_key, is_active=True).first()
+                )
+                if subject_obj is None:
+                    errors['subject'] = f"Active subject '{subj_key}' was not found."
+            else:
+                errors['subject'] = 'Subject must be a subject ID or subject code string.'
+
+            if subject_obj is not None and not is_admin:
+                assigned_subjects = _get_instructor_assigned_subjects(user)
+                if not assigned_subjects.filter(pk=subject_obj.pk).exists():
+                    AuditLog.objects.create(
+                        actor=user,
+                        actor_username=user.username,
+                        action='UNAUTHORIZED_ACCESS_ATTEMPT',
+                        ip_address=get_client_ip(request),
+                        status='DENIED',
+                        details=(
+                            f"Instructor '{user.username}' attempted to create a quiz via API "
+                            f"for unassigned subject '{subject_obj.code}'."
+                        ),
+                    )
+                    return JsonResponse(
+                        {'error': 'Forbidden. You are not authorized to create quizzes for the selected subject.'},
+                        status=403,
+                    )
+        elif is_active and not is_admin and 'subject' not in errors:
+            errors['subject'] = (
+                "Published quizzes must be assigned to one of your active subjects "
+                "(or set 'is_active': false to save as an inactive draft)."
+            )
+
+        # Optional sections list
+        resolved_sections = []
+        raw_sections = data.get('sections')
+        if raw_sections is not None:
+            if not isinstance(raw_sections, list):
+                errors['sections'] = 'Sections must be a list of active section IDs or names.'
+            else:
+                for sec_val in raw_sections:
+                    sec_obj = None
+                    if isinstance(sec_val, int) and not isinstance(sec_val, bool):
+                        sec_obj = Section.objects.filter(pk=sec_val, is_active=True).first()
+                    elif isinstance(sec_val, str) and sec_val.strip():
+                        sec_clean = sec_val.strip()
+                        if sec_clean.isdigit():
+                            sec_obj = Section.objects.filter(pk=int(sec_clean), is_active=True).first()
+                        else:
+                            sec_obj = Section.objects.filter(name__iexact=sec_clean, is_active=True).first()
+                    if sec_obj is None:
+                        errors['sections'] = f"Active section '{sec_val}' was not found."
+                        break
+                    resolved_sections.append(sec_obj)
+
+        # Optional questions list
+        validated_questions = []
+        raw_questions = data.get('questions')
+        if raw_questions is not None:
+            if not isinstance(raw_questions, list):
+                errors['questions'] = 'Questions must be a list of question objects.'
+            else:
+                validated_questions, q_errors = validate_questions_data(raw_questions)
+                if q_errors:
+                    errors['questions'] = q_errors
+
+        if errors:
+            return JsonResponse({'error': 'Validation failed.', 'details': errors}, status=400)
+
+        with transaction.atomic():
+            quiz = Quiz.objects.create(
+                title=title,
+                description=description,
+                subject=subject_obj,
+                time_limit_minutes=time_limit_minutes,
+                deadline=deadline,
+                access_pin=access_pin,
+                passing_percentage=passing_percentage,
+                is_active=is_active,
+                created_by=user,
+            )
+            if resolved_sections:
+                quiz.sections.set(resolved_sections)
+
+            for q_data in validated_questions:
+                Question.objects.create(
+                    quiz=quiz,
+                    question_text=q_data['question_text'],
+                    question_type=q_data['question_type'],
+                    option_a=q_data.get('option_a'),
+                    option_b=q_data.get('option_b'),
+                    option_c=q_data.get('option_c'),
+                    option_d=q_data.get('option_d'),
+                    correct_answer=q_data['correct_answer'],
+                )
+
+            AuditLog.objects.create(
+                actor=user,
+                actor_username=user.username,
+                action='QUIZ_CREATED',
+                ip_address=get_client_ip(request),
+                quiz=quiz,
+                status='CREATED',
+                details=f"Quiz '{quiz.title}' created via JSON API with {len(validated_questions)} question(s).",
+            )
+
+        quiz.question_count = len(validated_questions)
+        return JsonResponse(
+            _serialize_quiz_for_api(quiz, include_manager_fields=True),
+            status=201,
+        )
+
+    response = JsonResponse(
+        {'error': f"Method '{request.method}' not allowed. Allowed methods: GET, POST."},
+        status=405,
+    )
+    response['Allow'] = 'GET, POST'
+    return response

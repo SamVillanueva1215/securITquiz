@@ -8284,3 +8284,289 @@ class ExamFocusLossMonitoringTests(TestCase):
         self.assertEqual(res_exp.status_code, 401)
         self.assertEqual(res_exp.json()['status'], 'session_expired')
         self.assertEqual(ExamFocusEvent.objects.filter(attempt=attempt_a).count(), 1)
+
+
+class QuizJsonApiAndLiveSearchTests(TestCase):
+    """
+    Tests for the C-PEITEL2B /api/quizzes/ JSON API endpoint (session & HTTP Basic Auth,
+    GET filtering, POST creation, RBAC 401/403, validation 400) and Instructor Dashboard
+    Fetch API live search + Selenium-ready HTML IDs.
+    """
+    def setUp(self):
+        import base64
+        self._b64encode = base64.b64encode
+        self.client = Client()
+
+        self.student_group, _ = Group.objects.get_or_create(name='Student')
+        self.instructor_group, _ = Group.objects.get_or_create(name='Instructor')
+        self.admin_group, _ = Group.objects.get_or_create(name='Administrator')
+
+        self.section = Section.objects.create(name='BSIT-3A', academic_year='2026-2027', is_active=True)
+        self.subject_ias = Subject.objects.create(
+            code='IAS101',
+            name='Information Assurance and Security',
+            is_active=True,
+        )
+        self.subject_other = Subject.objects.create(
+            code='SEC999',
+            name='Unassigned Security Course',
+            is_active=True,
+        )
+
+        self.instructor = User.objects.create_user(
+            username='api_instructor',
+            email='api.instructor@ua.edu.ph',
+            password='InstructorPass123!',
+        )
+        self.instructor.groups.add(self.instructor_group)
+        self.instructor_profile = InstructorProfile.objects.create(
+            user=self.instructor,
+            full_name='API Instructor',
+            status='APPROVED',
+        )
+        self.subject_ias.instructors.add(self.instructor_profile)
+
+        self.admin_user = User.objects.create_user(
+            username='api_admin',
+            email='api.admin@ua.edu.ph',
+            password='AdminPass123!',
+        )
+        self.admin_user.groups.add(self.admin_group)
+
+        self.student = User.objects.create_user(
+            username='api_student',
+            email='api.student@ua.edu.ph',
+            password='StudentPass123!',
+        )
+        self.student.groups.add(self.student_group)
+        self.student_profile = StudentProfile.objects.create(
+            user=self.student,
+            full_name='API Student',
+            student_id='2026-99001',
+            section=self.section,
+        )
+        self.student_profile.enrolled_subjects.add(self.subject_ias)
+
+        self.quiz_crypto = Quiz.objects.create(
+            title='Midterm Cryptography Exam',
+            description='Covers DSA digital signatures and SHA-256.',
+            subject=self.subject_ias,
+            time_limit_minutes=30,
+            deadline=timezone.now() + timedelta(days=10),
+            access_pin='API101',
+            passing_percentage=70.0,
+            is_active=True,
+            created_by=self.instructor,
+        )
+        self.quiz_crypto.sections.add(self.section)
+        Question.objects.create(
+            quiz=self.quiz_crypto,
+            question_type='TF',
+            question_text='SHA-256 produces a 256-bit digest.',
+            option_a='True',
+            option_b='False',
+            correct_answer='True',
+        )
+
+        self.quiz_rbac = Quiz.objects.create(
+            title='RBAC Security Quiz',
+            description='Role based access control concepts.',
+            subject=self.subject_ias,
+            time_limit_minutes=15,
+            deadline=timezone.now() + timedelta(days=10),
+            access_pin='API102',
+            passing_percentage=60.0,
+            is_active=True,
+            created_by=self.instructor,
+        )
+        self.quiz_rbac.sections.add(self.section)
+
+    def _basic_auth_header(self, username, password):
+        token = self._b64encode(f"{username}:{password}".encode('utf-8')).decode('ascii')
+        return f"Basic {token}"
+
+    def test_unauthenticated_requests_return_401_with_www_authenticate(self):
+        res_get = self.client.get(reverse('api_quizzes'))
+        self.assertEqual(res_get.status_code, 401)
+        self.assertIn('error', res_get.json())
+        self.assertIn('WWW-Authenticate', res_get)
+
+        res_post = self.client.post(
+            reverse('api_quizzes'),
+            data=json.dumps({'title': 'Unauthorized Quiz', 'subject': 'IAS101'}),
+            content_type='application/json',
+        )
+        self.assertEqual(res_post.status_code, 401)
+        self.assertIn('error', res_post.json())
+        self.assertIn('WWW-Authenticate', res_post)
+
+    def test_invalid_basic_auth_returns_401(self):
+        res = self.client.get(
+            reverse('api_quizzes'),
+            HTTP_AUTHORIZATION=self._basic_auth_header('api_instructor', 'WrongPassword!'),
+        )
+        self.assertEqual(res.status_code, 401)
+        self.assertIn('WWW-Authenticate', res)
+
+    def test_get_quizzes_with_session_auth_and_live_search_filtering(self):
+        self.client.force_login(self.instructor)
+
+        res_all = self.client.get(reverse('api_quizzes'))
+        self.assertEqual(res_all.status_code, 200)
+        data_all = res_all.json()
+        self.assertIsInstance(data_all, list)
+        self.assertEqual(len(data_all), 2)
+
+        # Verify required fields
+        crypto_item = next(item for item in data_all if item['id'] == self.quiz_crypto.id)
+        self.assertEqual(crypto_item['title'], 'Midterm Cryptography Exam')
+        self.assertEqual(crypto_item['subject'], 'IAS101 - Information Assurance and Security')
+        self.assertEqual(crypto_item['time_limit'], 30)
+        self.assertEqual(crypto_item['passing_percentage'], 70.0)
+        self.assertTrue(crypto_item['is_active'])
+        self.assertEqual(crypto_item['question_count'], 1)
+
+        # Filter by title
+        res_title = self.client.get(reverse('api_quizzes'), {'q': 'Cryptography'})
+        self.assertEqual(res_title.status_code, 200)
+        self.assertEqual([q['id'] for q in res_title.json()], [self.quiz_crypto.id])
+
+        # Filter by description
+        res_desc = self.client.get(reverse('api_quizzes'), {'q': 'access control'})
+        self.assertEqual(res_desc.status_code, 200)
+        self.assertEqual([q['id'] for q in res_desc.json()], [self.quiz_rbac.id])
+
+        # Filter by subject code
+        res_subj = self.client.get(reverse('api_quizzes'), {'q': 'IAS101'})
+        self.assertEqual(res_subj.status_code, 200)
+        self.assertEqual(len(res_subj.json()), 2)
+
+    def test_get_quizzes_with_basic_auth_for_instructor_and_student(self):
+        res_inst = self.client.get(
+            reverse('api_quizzes'),
+            HTTP_AUTHORIZATION=self._basic_auth_header('api_instructor', 'InstructorPass123!'),
+        )
+        self.assertEqual(res_inst.status_code, 200)
+        self.assertEqual(len(res_inst.json()), 2)
+
+        res_stu = self.client.get(
+            reverse('api_quizzes'),
+            HTTP_AUTHORIZATION=self._basic_auth_header('api_student', 'StudentPass123!'),
+        )
+        self.assertEqual(res_stu.status_code, 200)
+        stu_items = res_stu.json()
+        self.assertEqual(len(stu_items), 2)
+        # Access PIN must not be exposed to student API consumers
+        self.assertNotIn('access_pin', stu_items[0])
+
+    def test_post_quizzes_by_instructor_basic_auth_returns_201(self):
+        payload = {
+            'title': 'API Created Security Quiz',
+            'description': 'Created through Postman / API test.',
+            'subject': 'IAS101',
+            'time_limit': 25,
+            'passing_percentage': 75.0,
+            'is_active': True,
+            'questions': [
+                {
+                    'question_type': 'TF',
+                    'question_text': 'HTTPS encrypts HTTP payloads in transit.',
+                    'correct_answer': 'True',
+                }
+            ],
+        }
+        res = self.client.post(
+            reverse('api_quizzes'),
+            data=json.dumps(payload),
+            content_type='application/json',
+            HTTP_AUTHORIZATION=self._basic_auth_header('api_instructor', 'InstructorPass123!'),
+        )
+        self.assertEqual(res.status_code, 201)
+        body = res.json()
+        self.assertEqual(body['title'], 'API Created Security Quiz')
+        self.assertEqual(body['subject'], 'IAS101 - Information Assurance and Security')
+        self.assertEqual(body['time_limit'], 25)
+        self.assertEqual(body['passing_percentage'], 75.0)
+        self.assertTrue(body['is_active'])
+        self.assertEqual(body['question_count'], 1)
+        self.assertTrue(Quiz.objects.filter(pk=body['id'], created_by=self.instructor).exists())
+
+    def test_post_quizzes_by_admin_basic_auth_returns_201(self):
+        payload = {
+            'title': 'Admin API Quiz',
+            'time_limit': 20,
+            'passing_percentage': 65,
+        }
+        res = self.client.post(
+            reverse('api_quizzes'),
+            data=json.dumps(payload),
+            content_type='application/json',
+            HTTP_AUTHORIZATION=self._basic_auth_header('api_admin', 'AdminPass123!'),
+        )
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(res.json()['title'], 'Admin API Quiz')
+
+    def test_post_quizzes_by_student_returns_403(self):
+        res = self.client.post(
+            reverse('api_quizzes'),
+            data=json.dumps({'title': 'Student Forbidden Quiz', 'subject': 'IAS101'}),
+            content_type='application/json',
+            HTTP_AUTHORIZATION=self._basic_auth_header('api_student', 'StudentPass123!'),
+        )
+        self.assertEqual(res.status_code, 403)
+        self.assertIn('error', res.json())
+        self.assertFalse(Quiz.objects.filter(title='Student Forbidden Quiz').exists())
+
+    def test_post_quizzes_validation_errors_return_400(self):
+        auth = self._basic_auth_header('api_instructor', 'InstructorPass123!')
+
+        # Missing title & invalid passing_percentage
+        res_bad = self.client.post(
+            reverse('api_quizzes'),
+            data=json.dumps({'title': '', 'subject': 'IAS101', 'passing_percentage': 150}),
+            content_type='application/json',
+            HTTP_AUTHORIZATION=auth,
+        )
+        self.assertEqual(res_bad.status_code, 400)
+        details = res_bad.json().get('details', {})
+        self.assertIn('title', details)
+        self.assertIn('passing_percentage', details)
+
+        # Malformed JSON
+        res_invalid_json = self.client.post(
+            reverse('api_quizzes'),
+            data='{not-valid-json',
+            content_type='application/json',
+            HTTP_AUTHORIZATION=auth,
+        )
+        self.assertEqual(res_invalid_json.status_code, 400)
+
+        # Unassigned subject -> 403 Forbidden
+        res_unassigned = self.client.post(
+            reverse('api_quizzes'),
+            data=json.dumps({'title': 'Wrong Subject Quiz', 'subject': 'SEC999'}),
+            content_type='application/json',
+            HTTP_AUTHORIZATION=auth,
+        )
+        self.assertEqual(res_unassigned.status_code, 403)
+
+    def test_live_search_and_selenium_ready_ids_present_in_templates(self):
+        # Login page IDs
+        res_login = self.client.get(reverse('login'))
+        self.assertEqual(res_login.status_code, 200)
+        self.assertContains(res_login, 'id="login-form"')
+        self.assertContains(res_login, 'id="id_username"')
+        self.assertContains(res_login, 'id="id_password"')
+        self.assertContains(res_login, 'id="btn-login-submit"')
+
+        # Instructor dashboard live search & action IDs
+        self.client.force_login(self.instructor)
+        res_dash = self.client.get(reverse('instructor_dashboard'))
+        self.assertEqual(res_dash.status_code, 200)
+        self.assertContains(res_dash, 'id="quiz-live-search"')
+        self.assertContains(res_dash, 'id="quiz-table-body"')
+        self.assertContains(res_dash, 'id="btn-create-quiz"')
+        self.assertContains(res_dash, f'id="btn-edit-quiz-{self.quiz_crypto.id}"')
+        self.assertContains(res_dash, f'id="btn-toggle-status-{self.quiz_crypto.id}"')
+        self.assertContains(res_dash, "fetch('/api/quizzes/?q='")
+

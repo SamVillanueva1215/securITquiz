@@ -7,10 +7,10 @@
         <p class="page-header__subtitle">Manage your assessments, access PINs, result publication, and assigned cohorts.</p>
     </div>
     <div class="page-header__actions">
-        <a href="{% url 'create_quiz' %}" class="btn btn-primary">Create New Quiz</a>
-        <a href="{% url 'instructor_my_students' %}" class="btn btn-gold">My Students</a>
+        <a href="{% url 'create_quiz' %}" id="btn-create-quiz" class="btn btn-primary">Create New Quiz</a>
+        <a href="{% url 'instructor_my_students' %}" id="btn-my-students" class="btn btn-gold">My Students</a>
         {% if is_administrator %}
-            <a href="{% url 'security_logs' %}" class="btn btn-secondary">Security Logs</a>
+            <a href="{% url 'security_logs' %}" id="btn-security-logs" class="btn btn-secondary">Security Logs</a>
         {% endif %}
     </div>
 </div>
@@ -33,12 +33,23 @@
 
 <!-- Managed Quizzes -->
 <section class="card" aria-labelledby="managed-quizzes-heading">
-    <div class="card__header">
-        <h2 id="managed-quizzes-heading" class="card__title">Managed Quizzes</h2>
+    <div class="card__header" style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;">
+        <h2 id="managed-quizzes-heading" class="card__title" style="margin-bottom: 0;">Managed Quizzes</h2>
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 260px; flex: 0 1 420px;">
+            <label for="quiz-live-search" class="sr-only">Search quizzes</label>
+            <input type="search"
+                   id="quiz-live-search"
+                   class="form-control"
+                   placeholder="Live search by title, description, or subject..."
+                   autocomplete="off"
+                   aria-label="Search quizzes">
+            <span id="quiz-search-status" class="text-muted" style="font-size: 0.8125rem; white-space: nowrap;" aria-live="polite"></span>
+        </div>
     </div>
+    <input type="hidden" id="dashboard-csrf-token" value="{{ csrf_token }}">
 
     <div class="table-responsive">
-        <table>
+        <table id="managed-quizzes-table">
             <thead>
                 <tr>
                     <th>Title &amp; Academic Scope</th>
@@ -50,9 +61,9 @@
                     <th>Actions</th>
                 </tr>
             </thead>
-            <tbody>
+            <tbody id="quiz-table-body">
                 {% for quiz in quizzes %}
-                <tr>
+                <tr data-quiz-id="{{ quiz.id }}">
                     <td>
                         <div class="table-cell-title">{{ quiz.title }}</div>
                         <div class="table-cell-meta">
@@ -82,11 +93,11 @@
                         <form method="POST" action="{% url 'toggle_quiz_status' quiz.id %}" class="inline-form">
                             {% csrf_token %}
                             {% if quiz.is_active %}
-                                <button type="submit" class="btn btn-success btn-sm" title="Click to deactivate quiz">
+                                <button type="submit" id="btn-toggle-status-{{ quiz.id }}" class="btn btn-success btn-sm" title="Click to deactivate quiz">
                                     Active
                                 </button>
                             {% else %}
-                                <button type="submit" class="btn btn-secondary btn-sm" title="Click to activate quiz">
+                                <button type="submit" id="btn-toggle-status-{{ quiz.id }}" class="btn btn-secondary btn-sm" title="Click to activate quiz">
                                     Inactive
                                 </button>
                             {% endif %}
@@ -96,11 +107,11 @@
                         <form method="POST" action="{% url 'toggle_quiz_results' quiz.id %}" class="inline-form">
                             {% csrf_token %}
                             {% if quiz.results_released %}
-                                <button type="submit" class="btn btn-primary btn-sm" title="Click to withhold results">
+                                <button type="submit" id="btn-toggle-results-{{ quiz.id }}" class="btn btn-primary btn-sm" title="Click to withhold results">
                                     Released
                                 </button>
                             {% else %}
-                                <button type="submit" class="btn btn-gold btn-sm" title="Click to release results to students">
+                                <button type="submit" id="btn-toggle-results-{{ quiz.id }}" class="btn btn-gold btn-sm" title="Click to release results to students">
                                     Hidden
                                 </button>
                             {% endif %}
@@ -108,8 +119,8 @@
                     </td>
                     <td class="text-nowrap">
                         <div class="table-actions">
-                            <a href="{% url 'edit_quiz' quiz.id %}" class="btn btn-outline btn-sm">Edit</a>
-                            <a href="{% url 'instructor_quiz_results' quiz.id %}" class="btn btn-primary btn-sm">Results</a>
+                            <a href="{% url 'edit_quiz' quiz.id %}" id="btn-edit-quiz-{{ quiz.id }}" class="btn btn-outline btn-sm">Edit</a>
+                            <a href="{% url 'instructor_quiz_results' quiz.id %}" id="btn-quiz-results-{{ quiz.id }}" class="btn btn-primary btn-sm">Results</a>
                         </div>
                     </td>
                 </tr>
@@ -164,4 +175,171 @@
     </div>
 </section>
 {% endif %}
+
+<script>
+    (function() {
+        var searchInput = document.getElementById('quiz-live-search');
+        var tableBody = document.getElementById('quiz-table-body');
+        var statusEl = document.getElementById('quiz-search-status');
+        var csrfTokenInput = document.getElementById('dashboard-csrf-token');
+        if (!searchInput || !tableBody) return;
+
+        var debounceTimer = null;
+        var activeController = null;
+
+        function escapeHtml(value) {
+            return String(value == null ? '' : value)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function getCsrfToken() {
+            if (csrfTokenInput && csrfTokenInput.value) {
+                return csrfTokenInput.value;
+            }
+            var existing = document.querySelector('input[name="csrfmiddlewaretoken"]');
+            return existing ? existing.value : '';
+        }
+
+        function renderQuizRows(quizzes, query) {
+            if (!Array.isArray(quizzes) || quizzes.length === 0) {
+                var emptyText = query
+                    ? 'No quizzes match "' + escapeHtml(query) + '".'
+                    : 'No quizzes created yet. Click "Create New Quiz" to start.';
+                tableBody.innerHTML =
+                    '<tr><td colspan="7" class="table-empty-cell">' + emptyText + '</td></tr>';
+                if (statusEl) {
+                    statusEl.textContent = query ? '0 matching quizzes' : '';
+                }
+                return;
+            }
+
+            var csrfToken = escapeHtml(getCsrfToken());
+            var rowsHtml = quizzes.map(function(quiz) {
+                var quizId = parseInt(quiz.id, 10);
+                var subjectHtml = quiz.subject
+                    ? '<strong>' + escapeHtml(quiz.subject) + '</strong>'
+                    : '<em>Unrestricted</em>';
+                var sectionsHtml = (Array.isArray(quiz.sections) && quiz.sections.length > 0)
+                    ? escapeHtml(quiz.sections.join(', '))
+                    : '<em>All Sections</em>';
+                var deadlineDisplay = escapeHtml(quiz.deadline_display || '');
+                var passPct = Math.round(Number(quiz.passing_percentage || 0));
+                var statusBtnClass = quiz.is_active ? 'btn-success' : 'btn-secondary';
+                var statusBtnLabel = quiz.is_active ? 'Active' : 'Inactive';
+                var statusBtnTitle = quiz.is_active ? 'Click to deactivate quiz' : 'Click to activate quiz';
+                var resultsBtnClass = quiz.results_released ? 'btn-primary' : 'btn-gold';
+                var resultsBtnLabel = quiz.results_released ? 'Released' : 'Hidden';
+                var resultsBtnTitle = quiz.results_released ? 'Click to withhold results' : 'Click to release results to students';
+                var editUrl = escapeHtml(quiz.edit_url || ('/instructor/quiz/' + quizId + '/edit/'));
+                var resultsUrl = escapeHtml(quiz.results_url || ('/instructor/quiz/' + quizId + '/results/'));
+                var toggleStatusUrl = escapeHtml(quiz.toggle_status_url || ('/instructor/quiz/' + quizId + '/toggle-status/'));
+                var toggleResultsUrl = escapeHtml(quiz.toggle_results_url || ('/instructor/quiz/' + quizId + '/toggle-results/'));
+
+                return (
+                    '<tr data-quiz-id="' + quizId + '">' +
+                        '<td>' +
+                            '<div class="table-cell-title">' + escapeHtml(quiz.title) + '</div>' +
+                            '<div class="table-cell-meta">' +
+                                'Subject: ' + subjectHtml + ' | Sections: ' + sectionsHtml +
+                            '</div>' +
+                            '<div class="table-cell-meta">Deadline: ' + deadlineDisplay + '</div>' +
+                        '</td>' +
+                        '<td class="text-nowrap"><code class="code-chip">' + escapeHtml(quiz.access_pin || '') + '</code></td>' +
+                        '<td class="text-nowrap">' + escapeHtml(quiz.time_limit) + 'm</td>' +
+                        '<td class="text-nowrap">' + passPct + '%</td>' +
+                        '<td class="text-nowrap">' +
+                            '<form method="POST" action="' + toggleStatusUrl + '" class="inline-form">' +
+                                '<input type="hidden" name="csrfmiddlewaretoken" value="' + csrfToken + '">' +
+                                '<button type="submit" id="btn-toggle-status-' + quizId + '" class="btn ' + statusBtnClass + ' btn-sm" title="' + statusBtnTitle + '">' +
+                                    statusBtnLabel +
+                                '</button>' +
+                            '</form>' +
+                        '</td>' +
+                        '<td class="text-nowrap">' +
+                            '<form method="POST" action="' + toggleResultsUrl + '" class="inline-form">' +
+                                '<input type="hidden" name="csrfmiddlewaretoken" value="' + csrfToken + '">' +
+                                '<button type="submit" id="btn-toggle-results-' + quizId + '" class="btn ' + resultsBtnClass + ' btn-sm" title="' + resultsBtnTitle + '">' +
+                                    resultsBtnLabel +
+                                '</button>' +
+                            '</form>' +
+                        '</td>' +
+                        '<td class="text-nowrap">' +
+                            '<div class="table-actions">' +
+                                '<a href="' + editUrl + '" id="btn-edit-quiz-' + quizId + '" class="btn btn-outline btn-sm">Edit</a>' +
+                                '<a href="' + resultsUrl + '" id="btn-quiz-results-' + quizId + '" class="btn btn-primary btn-sm">Results</a>' +
+                            '</div>' +
+                        '</td>' +
+                    '</tr>'
+                );
+            }).join('');
+
+            tableBody.innerHTML = rowsHtml;
+            if (statusEl) {
+                var count = quizzes.length;
+                var noun = count === 1 ? 'quiz' : 'quizzes';
+                statusEl.textContent = query ? ('Showing ' + count + ' matching ' + noun) : ('Showing ' + count + ' ' + noun);
+            }
+        }
+
+        function performLiveSearch(query) {
+            if (activeController) {
+                activeController.abort();
+                activeController = null;
+            }
+            activeController = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+            var currentController = activeController;
+
+            if (statusEl) {
+                statusEl.textContent = 'Searching...';
+            }
+
+            fetch('/api/quizzes/?q=' + encodeURIComponent(query), {
+                method: 'GET',
+                credentials: 'same-origin',
+                signal: currentController ? currentController.signal : undefined,
+                headers: {
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest'
+                }
+            })
+            .then(function(response) {
+                if (activeController === currentController) {
+                    activeController = null;
+                }
+                if (!response.ok) {
+                    throw new Error('Request failed with status ' + response.status);
+                }
+                return response.json();
+            })
+            .then(function(data) {
+                renderQuizRows(data, query);
+            })
+            .catch(function(err) {
+                if (activeController === currentController) {
+                    activeController = null;
+                }
+                if (err && err.name === 'AbortError') {
+                    return;
+                }
+                if (statusEl) {
+                    statusEl.textContent = 'Unable to load search results.';
+                }
+            });
+        }
+
+        searchInput.addEventListener('input', function() {
+            var query = searchInput.value.trim();
+            if (debounceTimer) {
+                clearTimeout(debounceTimer);
+            }
+            debounceTimer = setTimeout(function() {
+                performLiveSearch(query);
+            }, 180);
+        });
+    })();
+</script>
 {% endblock %}

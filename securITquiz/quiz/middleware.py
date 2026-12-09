@@ -36,6 +36,7 @@ _JSON_ONLY_URL_NAMES = frozenset({
     'record_quiz_focus_event',
     'pending_device_request',
     'check_approval_status',
+    'api_quizzes',
 })
 
 
