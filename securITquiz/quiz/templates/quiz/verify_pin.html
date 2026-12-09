@@ -53,7 +53,7 @@
             </p>
         </div>
 
-        <form method="POST">
+        <form method="POST" id="verify-pin-form">
             {% csrf_token %}
 
             <div class="form-group">
@@ -66,7 +66,7 @@
                 {% endfor %}
             </div>
 
-            <button type="submit" class="btn btn-primary btn-lg btn-block auth-card__submit">
+            <button type="submit" id="btn-verify-pin-submit" class="btn btn-primary btn-lg btn-block auth-card__submit">
                 {% if has_in_progress_attempt %}Resume Examination{% else %}Verify PIN &amp; Start Quiz{% endif %}
             </button>
         </form>

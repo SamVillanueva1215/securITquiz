@@ -19,7 +19,7 @@
             {% endfor %}
         {% endif %}
 
-        <form method="POST">
+        <form method="POST" id="login-form">
             {% csrf_token %}
             {% if next %}
                 <input type="hidden" name="next" value="{{ next }}">
@@ -37,14 +37,14 @@
                 </div>
             {% endfor %}
 
-            <button type="submit" class="btn btn-primary btn-lg btn-block auth-card__submit">
+            <button type="submit" id="btn-login-submit" class="btn btn-primary btn-lg btn-block auth-card__submit">
                 Log In
             </button>
         </form>
 
         <div class="auth-card__footer">
             Don't have a student account?
-            <a href="{% url 'register' %}">Register here</a>
+            <a href="{% url 'register' %}" id="link-register">Register here</a>
         </div>
     </section>
 </div>

@@ -16,3 +16,4 @@ env/
 .vercel
 .vercel/
 .env*
+!.env.example

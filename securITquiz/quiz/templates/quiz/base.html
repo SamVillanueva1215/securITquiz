@@ -40,6 +40,7 @@
                         {% for group in user.groups.all %}
                             {% if group.name == "Student" %}
                                 <a href="{% url 'student_dashboard' %}"
+                                   id="nav-student-dashboard"
                                    class="nav-link{% if current_url == 'student_dashboard' or current_url == 'verify_quiz_pin' or current_url == 'take_quiz' or current_url == 'quiz_result' %} is-active{% endif %}"
                                    {% if current_url == 'student_dashboard' %}aria-current="page"{% endif %}>
                                     Student Dashboard
@@ -51,6 +52,7 @@
                                 </a>
                             {% elif group.name == "Instructor" %}
                                 <a href="{% url 'instructor_dashboard' %}"
+                                   id="nav-instructor-dashboard"
                                    class="nav-link{% if current_url == 'instructor_dashboard' or current_url == 'create_quiz' or current_url == 'edit_quiz' or current_url == 'instructor_quiz_results' or current_url == 'instructor_submission_detail' %} is-active{% endif %}"
                                    {% if current_url == 'instructor_dashboard' %}aria-current="page"{% endif %}>
                                     Instructor Dashboard
@@ -85,11 +87,13 @@
                         {% endif %}
                     {% else %}
                         <a href="{% url 'login' %}"
+                           id="nav-login"
                            class="nav-link{% if current_url == 'login' or current_url == 'waiting_for_approval' or current_url == 'confirm_device_switch' %} is-active{% endif %}"
                            {% if current_url == 'login' %}aria-current="page"{% endif %}>
                             Login
                         </a>
                         <a href="{% url 'register' %}"
+                           id="nav-register"
                            class="nav-link{% if current_url == 'register' or current_url == 'register_instructor' %} is-active{% endif %}"
                            {% if current_url == 'register' or current_url == 'register_instructor' %}aria-current="page"{% endif %}>
                             Register
@@ -100,9 +104,9 @@
                 {% if user.is_authenticated %}
                     <div class="nav-account">
                         <span class="nav-user" title="Signed in as {{ user.username }}">{{ user.username }}</span>
-                        <form method="POST" action="{% url 'logout' %}" class="nav-logout-form">
+                        <form method="POST" action="{% url 'logout' %}" id="logout-form" class="nav-logout-form">
                             {% csrf_token %}
-                            <button type="submit" class="nav-logout-btn">Logout</button>
+                            <button type="submit" id="btn-logout" class="nav-logout-btn">Logout</button>
                         </form>
                     </div>
                 {% endif %}

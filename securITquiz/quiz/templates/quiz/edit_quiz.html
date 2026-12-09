@@ -10,7 +10,7 @@
             </p>
         </div>
         <div class="page-header__actions">
-            <a href="{% url 'instructor_dashboard' %}" class="btn btn-secondary">
+            <a href="{% url 'instructor_dashboard' %}" id="btn-back-dashboard" class="btn btn-secondary">
                 Back to Dashboard
             </a>
         </div>
@@ -183,7 +183,7 @@
 
         <!-- Form Actions -->
         <div class="form-actions-bar">
-            <a href="{% url 'instructor_dashboard' %}" class="btn btn-secondary btn-lg">
+            <a href="{% url 'instructor_dashboard' %}" id="btn-cancel-quiz" class="btn btn-secondary btn-lg">
                 Cancel
             </a>
             <button type="submit" id="btn-submit-quiz" class="btn btn-primary btn-lg">
@@ -257,14 +257,14 @@
                         ${q.id ? `<span class="badge badge-neutral">ID: ${q.id}</span>` : '<span class="badge badge-warning">New</span>'}
                     </div>
                     <div class="builder-question-card__controls">
-                        <label class="builder-type-label">Type:</label>
-                        <select class="form-select builder-type-select q-type-select" data-index="${index}">
+                        <label class="builder-type-label" for="q-type-${index}">Type:</label>
+                        <select id="q-type-${index}" class="form-select builder-type-select q-type-select" data-index="${index}">
                             <option value="MCQ" ${isMCQ ? 'selected' : ''}>Multiple Choice</option>
                             <option value="TF" ${isTF ? 'selected' : ''}>True / False</option>
                             <option value="ID" ${isID ? 'selected' : ''}>Identification</option>
                         </select>
                         ${questions.length > 1 ? `
-                            <button type="button" class="btn btn-danger btn-sm btn-remove-question" data-index="${index}">
+                            <button type="button" id="btn-remove-question-${index}" class="btn btn-danger btn-sm btn-remove-question" data-index="${index}">
                                 Remove
                             </button>
                         ` : ''}
@@ -273,10 +273,10 @@
 
                 <!-- Question Text -->
                 <div class="form-group">
-                    <label class="form-label">
+                    <label class="form-label" for="q-text-${index}">
                         Question Text <span class="form-required">*</span>
                     </label>
-                    <textarea class="form-control q-text-input" data-index="${index}" rows="2" placeholder="Enter your question here...">${q.question_text || ''}</textarea>
+                    <textarea id="q-text-${index}" class="form-control q-text-input" data-index="${index}" rows="2" placeholder="Enter your question here...">${q.question_text || ''}</textarea>
                 </div>
 
                 <!-- Dynamic MCQ Options -->
@@ -286,24 +286,24 @@
                     </p>
                     <div class="builder-option-grid">
                         <div class="builder-option-item">
-                            <input type="radio" name="correct_mcq_${index}" value="A" class="q-correct-mcq" data-index="${index}" ${q.correct_answer === 'A' ? 'checked' : ''} title="Mark as correct">
+                            <input type="radio" id="q-correct-mcq-${index}-A" name="correct_mcq_${index}" value="A" class="q-correct-mcq" data-index="${index}" ${q.correct_answer === 'A' ? 'checked' : ''} title="Mark as correct">
                             <span class="builder-option-key">A.</span>
-                            <input type="text" class="form-control builder-option-input q-opt-a" data-index="${index}" value="${q.option_a || ''}" placeholder="Option A">
+                            <input type="text" id="q-opt-a-${index}" class="form-control builder-option-input q-opt-a" data-index="${index}" value="${q.option_a || ''}" placeholder="Option A">
                         </div>
                         <div class="builder-option-item">
-                            <input type="radio" name="correct_mcq_${index}" value="B" class="q-correct-mcq" data-index="${index}" ${q.correct_answer === 'B' ? 'checked' : ''} title="Mark as correct">
+                            <input type="radio" id="q-correct-mcq-${index}-B" name="correct_mcq_${index}" value="B" class="q-correct-mcq" data-index="${index}" ${q.correct_answer === 'B' ? 'checked' : ''} title="Mark as correct">
                             <span class="builder-option-key">B.</span>
-                            <input type="text" class="form-control builder-option-input q-opt-b" data-index="${index}" value="${q.option_b || ''}" placeholder="Option B">
+                            <input type="text" id="q-opt-b-${index}" class="form-control builder-option-input q-opt-b" data-index="${index}" value="${q.option_b || ''}" placeholder="Option B">
                         </div>
                         <div class="builder-option-item">
-                            <input type="radio" name="correct_mcq_${index}" value="C" class="q-correct-mcq" data-index="${index}" ${q.correct_answer === 'C' ? 'checked' : ''} title="Mark as correct">
+                            <input type="radio" id="q-correct-mcq-${index}-C" name="correct_mcq_${index}" value="C" class="q-correct-mcq" data-index="${index}" ${q.correct_answer === 'C' ? 'checked' : ''} title="Mark as correct">
                             <span class="builder-option-key">C.</span>
-                            <input type="text" class="form-control builder-option-input q-opt-c" data-index="${index}" value="${q.option_c || ''}" placeholder="Option C">
+                            <input type="text" id="q-opt-c-${index}" class="form-control builder-option-input q-opt-c" data-index="${index}" value="${q.option_c || ''}" placeholder="Option C">
                         </div>
                         <div class="builder-option-item">
-                            <input type="radio" name="correct_mcq_${index}" value="D" class="q-correct-mcq" data-index="${index}" ${q.correct_answer === 'D' ? 'checked' : ''} title="Mark as correct">
+                            <input type="radio" id="q-correct-mcq-${index}-D" name="correct_mcq_${index}" value="D" class="q-correct-mcq" data-index="${index}" ${q.correct_answer === 'D' ? 'checked' : ''} title="Mark as correct">
                             <span class="builder-option-key">D.</span>
-                            <input type="text" class="form-control builder-option-input q-opt-d" data-index="${index}" value="${q.option_d || ''}" placeholder="Option D">
+                            <input type="text" id="q-opt-d-${index}" class="form-control builder-option-input q-opt-d" data-index="${index}" value="${q.option_d || ''}" placeholder="Option D">
                         </div>
                     </div>
                 </div>
@@ -315,11 +315,11 @@
                     </p>
                     <div class="builder-tf-row">
                         <label class="builder-tf-label">
-                            <input type="radio" name="correct_tf_${index}" value="True" class="q-correct-tf" data-index="${index}" ${q.correct_answer === 'True' ? 'checked' : ''}>
+                            <input type="radio" id="q-correct-tf-${index}-True" name="correct_tf_${index}" value="True" class="q-correct-tf" data-index="${index}" ${q.correct_answer === 'True' ? 'checked' : ''}>
                             <span>True</span>
                         </label>
                         <label class="builder-tf-label">
-                            <input type="radio" name="correct_tf_${index}" value="False" class="q-correct-tf" data-index="${index}" ${q.correct_answer === 'False' ? 'checked' : ''}>
+                            <input type="radio" id="q-correct-tf-${index}-False" name="correct_tf_${index}" value="False" class="q-correct-tf" data-index="${index}" ${q.correct_answer === 'False' ? 'checked' : ''}>
                             <span>False</span>
                         </label>
                     </div>
@@ -327,10 +327,10 @@
 
                 <!-- Dynamic Identification Options -->
                 <div class="id-options-container" style="${isID ? '' : 'display: none;'}">
-                    <label class="form-label">
+                    <label class="form-label" for="q-correct-id-${index}">
                         Correct Answer (Expected Text) <span class="form-required">*</span>
                     </label>
-                    <input type="text" class="form-control q-correct-id" data-index="${index}" value="${isID ? (q.correct_answer || '') : ''}" placeholder="Enter the expected answer (e.g., Cryptography)">
+                    <input type="text" id="q-correct-id-${index}" class="form-control q-correct-id" data-index="${index}" value="${isID ? (q.correct_answer || '') : ''}" placeholder="Enter the expected answer (e.g., Cryptography)">
                     <span class="form-hint">
                         Graded automatically on submission (case-insensitive, whitespace-trimmed).
                     </span>

@@ -78,7 +78,7 @@
                         {% elif quiz.deadline and now > quiz.deadline %}
                             <span class="badge badge-danger">Closed</span>
                         {% else %}
-                            <a href="{% url 'verify_quiz_pin' quiz.id %}" class="btn btn-primary btn-sm">Start Quiz</a>
+                            <a href="{% url 'verify_quiz_pin' quiz.id %}" id="btn-start-quiz-{{ quiz.id }}" class="btn btn-primary btn-sm">Start Quiz</a>
                         {% endif %}
                     </td>
                 </tr>
@@ -141,7 +141,7 @@
                         {% endif %}
                     </td>
                     <td class="text-nowrap">
-                        <a href="{% url 'quiz_result' sub.id %}" class="btn btn-outline btn-sm">
+                        <a href="{% url 'quiz_result' sub.id %}" id="btn-view-result-{{ sub.id }}" class="btn btn-outline btn-sm">
                             View Result
                         </a>
                     </td>

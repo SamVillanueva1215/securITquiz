@@ -33,7 +33,7 @@
             {% endfor %}
         {% endif %}
 
-        <form method="POST">
+        <form method="POST" id="register-form">
             {% csrf_token %}
 
             {% for field in form %}
@@ -49,6 +49,7 @@
             {% endfor %}
 
             <button type="submit"
+                    id="btn-register-submit"
                     class="btn btn-primary btn-lg btn-block auth-card__submit"
                     {% if not has_active_sections %}disabled{% endif %}>
                 Create Student Account

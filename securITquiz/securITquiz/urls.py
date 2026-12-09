@@ -3,7 +3,7 @@ URL configuration for securITquiz project.
 """
 
 from django.contrib import admin
-from django.urls import path
+from django.urls import include, path
 from quiz import views
 
 
@@ -50,4 +50,7 @@ urlpatterns = [
 
     # Security & Audit Trail Monitoring
     path('instructor/security-logs/', views.security_logs, name='security_logs'),
+
+    # JSON API Endpoints
+    path('', include('quiz.urls')),
 ]
